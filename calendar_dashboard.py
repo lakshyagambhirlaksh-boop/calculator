@@ -13,7 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from delta_positions import credentials, open_option_positions, position_error_label, positive_price, running_trade
-from delta_quotes import fetch_quotes
+from delta_quotes import fetch_quotes, fetch_tickers
 from strategy_state import load_strategy, save_strategy, strategy_key
 
 
@@ -387,8 +387,32 @@ def show_positions(markets, positions, detail):
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
+@st.cache_data(ttl=5, show_spinner=False)
+def daily_futures_prices():
+    symbols = {"BTCUSD": "BTC", "ETHUSD": "ETH"}
+    return {
+        symbols[ticker["symbol"]]: positive_number(ticker.get("close"))
+        for ticker in fetch_tickers(API, "perpetual_futures", "BTC,ETH")
+        if ticker.get("symbol") in symbols
+    }
+
+
+@st.fragment(run_every=5)
+def show_daily_futures_prices():
+    try:
+        prices = daily_futures_prices()
+    except (OSError, ValueError):
+        prices = {}
+    labels = []
+    for asset in ("ETH", "BTC"):
+        price = prices.get(asset)
+        labels.append(f"{asset} futures ${amount(price)}" if price is not None else f"{asset} futures unavailable")
+    st.caption(" · ".join(labels))
+
+
 def show_daily_comparison(markets):
     st.subheader("Daily expiry comparison")
+    show_daily_futures_prices()
     today = datetime.now(IST).date()
     assets = ("ETH", "BTC")
     expiries = {day for asset in assets for chain in markets.get(asset, {}).values()

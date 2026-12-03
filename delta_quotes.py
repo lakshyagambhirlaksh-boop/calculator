@@ -13,6 +13,10 @@ def fetch_quotes(api, underlying=None, *, include_futures=False):
     contract_types = "call_options,put_options"
     if include_futures:
         contract_types += ",perpetual_futures"
+    return fetch_tickers(api, contract_types, underlying)
+
+
+def fetch_tickers(api, contract_types, underlying=None):
     params = {"contract_types": contract_types}
     if underlying is not None:
         params["underlying_asset_symbols"] = underlying
