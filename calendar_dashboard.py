@@ -5,6 +5,7 @@ from decimal import Decimal
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
+from pathlib import Path
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import urlopen
@@ -14,7 +15,7 @@ import pandas as pd
 import streamlit as st
 
 from delta_positions import credentials, open_option_positions, position_error_label, running_trade
-from delta_quotes import fetch_quotes, fetch_tickers
+from delta_quotes import fetch_quotes
 from strategy_state import load_strategy, save_strategy, strategy_key
 
 
@@ -70,7 +71,7 @@ def positive_number(value):
     return number if number is not None and number > 0 else None
 
 
-@st.cache_data(ttl=1, show_spinner=False)
+@st.cache_data(ttl=10, show_spinner=False)
 def option_chains():
     markets = {}
     for ticker in fetch_quotes(API):
@@ -452,78 +453,32 @@ def show_open_positions_payoff(markets, positions):
     pairs = [pair for pair, _, _ in matched]
     show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
 
-@st.cache_data(ttl=1, show_spinner=False)
-def daily_futures_prices():
-    symbols = {"BTCUSD": "BTC", "ETHUSD": "ETH"}
-    return {
-        symbols[ticker["symbol"]]: positive_number(ticker.get("close"))
-        for ticker in fetch_tickers(API, "perpetual_futures", "BTC,ETH")
-        if ticker.get("symbol") in symbols
-    }
+daily_comparison = st.components.v2.component(
+    "daily_expiry_comparison",
+    html='<div class="daily-quotes"></div>',
+    js=Path(__file__).with_name("daily_comparison.js").read_text(encoding="utf-8"),
+    css="""
+    .daily-quotes p { color: var(--st-text-color); opacity: .7; font-size: .875rem; margin: 0 0 .5rem; }
+    .daily-quotes p:empty { display: none; }
+    .daily-quotes [hidden] { display: none; }
+    .asset-grid, .side-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
+    .daily-quotes h4 { margin: .65rem 0 .35rem; }
+    .daily-quotes h5 { margin: .75rem 0 .35rem; }
+    .quote-table { max-height: 360px; overflow: auto; margin-top: .25rem; border-radius: .4rem;
+                   border: 1px solid var(--st-border-color, #d5d9df); }
+    .quote-table table { width: 100%; border-collapse: collapse; font-size: .875rem; white-space: nowrap;
+                         font-variant-numeric: tabular-nums; }
+    .quote-table th, .quote-table td { padding: .35rem .45rem; text-align: right;
+                                      border-bottom: 1px solid var(--st-border-color, #d5d9df); }
+    .quote-table th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
+    @media (max-width: 760px) { .asset-grid { grid-template-columns: 1fr; } }
+    """,
+)
 
 
-def show_daily_futures_prices():
-    try:
-        prices = daily_futures_prices()
-    except (OSError, ValueError):
-        prices = {}
-    labels = []
-    for asset in ("ETH", "BTC"):
-        price = prices.get(asset)
-        labels.append(f"{asset} futures ${amount(price)}" if price is not None else f"{asset} futures unavailable")
-    st.caption(" · ".join(labels))
-
-
-@st.fragment(run_every=1)
 def show_daily_comparison():
     st.subheader("Daily expiry comparison")
-    show_daily_futures_prices()
-    try:
-        markets, _ = option_chains()
-    except (OSError, ValueError):
-        st.info("Daily Delta quotes are temporarily unavailable.")
-        return
-    today = datetime.now(IST).date()
-    assets = ("ETH", "BTC")
-    expiries = {day for asset in assets for chain in markets.get(asset, {}).values()
-                for day in chain if day >= today}
-    if not expiries:
-        st.info("Delta has no upcoming ETH or BTC option expiries.")
-        return
-
-    first = min(expiries)
-    days = [first + timedelta(days=offset) for offset in range(3)]
-    pairs = list(zip(days, days[1:]))
-    st.caption("Earlier bid minus later ask per underlying unit. A negative result is a debit.")
-    for column, asset in zip(st.columns(2), assets):
-        column.markdown(f"**{asset}**")
-        option_types = markets.get(asset, {})
-        listed = {day for chain in option_types.values() for day in chain}
-        for near_day, far_day in pairs:
-            column.markdown(f"**{near_day:%d %b} / {far_day:%d %b}**")
-            missing = [day.strftime("%d %b") for day in (near_day, far_day) if day not in listed]
-            if missing:
-                column.caption("No listed expiry on " + ", ".join(missing) + ".")
-                continue
-            for side_column, (code, side) in zip(column.columns(2), (("C", "Calls"), ("P", "Puts"))):
-                side_column.markdown(f"**{side}**")
-                chain = option_types.get(code, {})
-                near, far = chain.get(near_day, {}), chain.get(far_day, {})
-                rows = []
-                for strike in sorted(near.keys() & far.keys()):
-                    bid = quote(near[strike], "best_bid")
-                    ask = quote(far[strike], "best_ask")
-                    if bid is not None and ask is not None:
-                        rows.append({
-                            "Strike": strike,
-                            "Bid minus ask": f"{amount(bid)} \u2212 {amount(ask)} = {amount(bid - ask)}",
-                        })
-                if rows:
-                    side_column.dataframe(rows, hide_index=True, width="stretch", height=360, column_config={
-                        "Strike": st.column_config.NumberColumn("Strike", format="localized", width="small"),
-                    })
-                else:
-                    side_column.caption("No matching strikes with both quotes.")
+    daily_comparison(data={"api": API}, key="daily-comparison")
 
 
 def main():

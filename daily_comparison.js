@@ -1,0 +1,167 @@
+const assets = ["ETH", "BTC"];
+const sides = [["C", "Calls"], ["P", "Puts"]];
+const dayMs = 86400000;
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
+const dateLabel = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
+const indiaDate = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Kolkata",
+});
+
+function positive(value) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function snapshot(tickers) {
+    const parts = Object.fromEntries(indiaDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+    const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+    const chains = { ETH: new Map(), BTC: new Map() };
+    const futures = {};
+    const dates = new Set();
+    for (const ticker of tickers) {
+        if (ticker.symbol === "ETHUSD" || ticker.symbol === "BTCUSD") {
+            futures[ticker.symbol.slice(0, 3)] = positive(ticker.close);
+            continue;
+        }
+        if (ticker.product_trading_status !== "operational") continue;
+        const match = /^([CP])-(ETH|BTC)-[^-]+-(\d{2})(\d{2})(\d{2})$/.exec(ticker.symbol);
+        const strike = positive(ticker.strike_price);
+        if (!match || strike === null) continue;
+        const [, side, asset, day, month, year] = match;
+        const expiry = Date.UTC(2000 + Number(year), Number(month) - 1, Number(day));
+        if (expiry < today) continue;
+        dates.add(expiry);
+        const chain = chains[asset];
+        if (!chain.has(expiry)) chain.set(expiry, { C: new Map(), P: new Map() });
+        chain.get(expiry)[side].set(strike, ticker.quotes ?? {});
+    }
+    return { chains, futures, first: dates.size ? Math.min(...dates) : null };
+}
+
+function element(tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+function makeTable(container, side) {
+    container.append(element("strong", side));
+    const viewport = element("div");
+    viewport.className = "quote-table";
+    viewport.tabIndex = 0;
+    viewport.setAttribute("aria-label", side);
+    const table = element("table");
+    const head = table.createTHead().insertRow();
+    head.append(element("th", "Strike"), element("th", "Bid minus ask"));
+    viewport.append(table);
+    const notice = element("p");
+    container.append(viewport, notice);
+    return { viewport, body: table.createTBody(), notice, rows: new Map() };
+}
+
+function renderTable(view, near, far) {
+    const previous = view.rows;
+    const next = new Map();
+    if (near && far) {
+        for (const strike of [...near.keys()].sort((a, b) => a - b)) {
+            const bid = positive(near.get(strike).best_bid);
+            const ask = positive(far.get(strike)?.best_ask);
+            if (bid === null || ask === null) continue;
+            const row = previous.get(strike) ?? element("tr");
+            if (!row.cells.length) row.append(element("td", number.format(strike)), element("td"));
+            const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
+            if (row.cells[1].textContent !== value) row.cells[1].textContent = value;
+            next.set(strike, row);
+        }
+    }
+    const previousKeys = [...previous.keys()];
+    if (previous.size !== next.size || [...next.keys()].some((key, i) => key !== previousKeys[i])) {
+        const scroll = view.viewport.scrollTop;
+        view.body.replaceChildren(...next.values());
+        view.viewport.scrollTop = scroll;
+    }
+    view.rows = next;
+    view.viewport.hidden = next.size === 0;
+    view.notice.hidden = next.size > 0;
+    view.notice.textContent = !near || !far ? "Expiry unavailable." : "No matching strikes with both quotes.";
+}
+
+export default function ({ parentElement, data }) {
+    const root = parentElement.querySelector(".daily-quotes");
+    root.replaceChildren();
+    const futures = element("p");
+    const status = element("p", "Loading Delta quotes…");
+    const grid = element("div");
+    grid.className = "asset-grid";
+    root.append(futures, element("p", "Earlier bid minus later ask per underlying unit. A negative result is a debit."), status, grid);
+    const views = assets.map(asset => {
+        const section = element("section");
+        section.append(element("h4", asset));
+        grid.append(section);
+        return [0, 1].map(() => {
+            const heading = element("h5");
+            const columns = element("div");
+            columns.className = "side-grid";
+            section.append(heading, columns);
+            return {
+                heading,
+                tables: sides.map(([, side]) => {
+                    const container = element("div");
+                    columns.append(container);
+                    return makeTable(container, side);
+                }),
+            };
+        });
+    });
+    grid.hidden = true;
+
+    function render({ chains, futures: prices, first }) {
+        futures.textContent = assets.map(asset =>
+            prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
+        ).join(" · ");
+        grid.hidden = first === null;
+        status.textContent = first === null ? "Delta has no upcoming ETH or BTC option expiries." : "";
+        if (first === null) return;
+        views.forEach((pairs, assetIndex) => {
+            const chain = chains[assets[assetIndex]];
+            pairs.forEach(({ heading, tables }, index) => {
+                const near = first + dayMs * index;
+                const far = near + dayMs;
+                heading.textContent = `${dateLabel.format(near)} / ${dateLabel.format(far)}`;
+                tables.forEach((table, sideIndex) => {
+                    const code = sides[sideIndex][0];
+                    renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code]);
+                });
+            });
+        });
+    }
+
+    const url = new URL("/v2/tickers", data.api);
+    url.searchParams.set("contract_types", "call_options,put_options,perpetual_futures");
+    url.searchParams.set("underlying_asset_symbols", "ETH,BTC");
+    let active = true;
+    let timer;
+    let controller;
+    async function refresh() {
+        const started = performance.now();
+        controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+            const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+            const payload = await response.json();
+            if (!response.ok || !payload.success || !Array.isArray(payload.result)) throw new Error("Delta quotes unavailable");
+            if (active) render(snapshot(payload.result));
+        } catch {
+            if (active) status.textContent = grid.hidden ? "Delta quotes unavailable. Retrying…" : "Showing last available Delta quotes.";
+        } finally {
+            clearTimeout(timeout);
+            if (active) timer = setTimeout(refresh, Math.max(0, 1000 - (performance.now() - started)));
+        }
+    }
+    refresh();
+    return () => {
+        active = false;
+        clearTimeout(timer);
+        controller?.abort();
+    };
+}
