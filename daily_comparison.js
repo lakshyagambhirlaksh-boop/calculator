@@ -94,6 +94,7 @@ export default function ({ parentElement, data }) {
     const root = parentElement.querySelector(".daily-quotes");
     root.replaceChildren();
     const futures = element("p");
+    futures.className = "futures-prices";
     const status = element("p");
     const grid = element("div");
     grid.className = "asset-grid";
