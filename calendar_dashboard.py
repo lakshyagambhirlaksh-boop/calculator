@@ -302,34 +302,42 @@ def position_snapshot():
         return None, "Connection failed", "Could not load positions from Delta India. Check the account connection."
 
 
-def connection_sidebar(market_connected):
-    with st.sidebar:
-        st.subheader("Delta Exchange India")
-        st.metric("Public IPv4", public_ip())
-        if market_connected:
-            st.success("Market data connected")
-        else:
-            st.error("Market data unavailable")
-        now = monotonic()
-        cached = st.session_state.get("_positions_snapshot")
-        if cached is None or now - cached[0] >= 10:
-            cached = now, position_snapshot()
-            st.session_state["_positions_snapshot"] = cached
-        positions, status, detail = cached[1]
-        st.caption("Positions account")
-        if positions is None:
-            st.warning(status)
-        else:
-            st.success(status)
-    return positions, detail
+def current_position_snapshot():
+    now = monotonic()
+    cached = st.session_state.get("_positions_snapshot")
+    if cached is None or now - cached[0] >= 1:
+        cached = now, position_snapshot()
+        st.session_state["_positions_snapshot"] = cached
+    return cached[1]
 
 
-def show_positions(markets, positions, detail):
+@st.fragment(run_every=1)
+def connection_sidebar():
+    st.subheader("Delta Exchange India")
+    st.metric("Public IPv4", public_ip())
+    try:
+        _, fetched_at = option_chains()
+    except (OSError, ValueError):
+        st.error("Market data unavailable")
+    else:
+        st.success("Market data connected")
+        st.caption(f"Latest quote snapshot {fetched_at.astimezone(IST):%H:%M:%S} IST")
+    positions, status, _ = current_position_snapshot()
+    st.caption("Positions account")
+    if positions is None:
+        st.warning(status)
+    else:
+        st.success(status)
+
+
+@st.fragment(run_every=1)
+def show_positions(markets):
+    positions, _, detail = current_position_snapshot()
     section = st.container(border=True)
     heading, actions, payoff = section.columns([4, 1.4, 1], vertical_alignment="center")
     heading.subheader("Open option positions")
     actions.button("Refresh positions", on_click=st.session_state.pop, args=("_positions_snapshot", None))
-    show_payoff = payoff.toggle("Payoff", disabled=not positions)
+    show_payoff = payoff.toggle("Payoff", disabled=not positions, key="open-positions-payoff")
     if positions is None:
         section.info(detail)
         return
@@ -354,7 +362,12 @@ def show_positions(markets, positions, detail):
     section.caption("Running P&L uses Delta's best bid for longs and best ask for shorts. Actual fills can differ.")
     if show_payoff:
         with section:
-            show_open_positions_payoff(markets, positions)
+            try:
+                current_markets, _ = option_chains()
+            except (OSError, ValueError):
+                st.info("Waiting for Delta quotes to update the open positions payoff.")
+            else:
+                show_open_positions_payoff(current_markets, positions)
 
 
 def show_open_positions_payoff(markets, positions):
@@ -517,6 +530,7 @@ def show_daily_comparison():
 
 def main():
     st.set_page_config(page_title="Calendar Spread Calculator", layout="wide", initial_sidebar_state="expanded")
+    st.html('<style>[data-testid="stStatusWidget"] { visibility: hidden; }</style>')
     st.title("Calendar Spread Calculator")
     if warning := st.session_state.pop("_strategy_warning", None):
         st.warning(warning)
@@ -525,22 +539,20 @@ def main():
     market, side, refresh = st.columns([2, 2, 1], vertical_alignment="bottom")
     if refresh.button("Refresh quotes"):
         option_chains.clear()
+    with st.sidebar:
+        connection_sidebar()
     try:
-        markets, fetched_at = option_chains()
+        markets, _ = option_chains()
     except (OSError, ValueError):
+        markets = {}
         st.error("Delta market data is unavailable. Try refreshing quotes.")
-        positions, detail = connection_sidebar(False)
-        show_daily_comparison()
-        show_positions({}, positions, detail)
-        return
-    st.caption(f"Quotes fetched at {fetched_at.astimezone(IST):%H:%M:%S} IST")
-    positions, detail = connection_sidebar(True)
-    if not markets:
-        st.info("Delta returned no listed options.")
     else:
-        show_calculator(markets, market, side)
+        if markets:
+            show_calculator(markets, market, side)
+        else:
+            st.info("Delta returned no listed options.")
     show_daily_comparison()
-    show_positions(markets, positions, detail)
+    show_positions(markets)
 
 
 def show_calculator(markets, market, side):
@@ -599,8 +611,7 @@ def show_calculator(markets, market, side):
         return
     st.subheader(f"Strategy · {2 * len(contracts)} legs")
     st.caption("Quantity is in lots and applies to both legs of each calendar pair.")
-    pairs = []
-    rows = []
+    sized_contracts = []
     for code, selected_strike in contracts:
         option_label = "Call" if code == "C" else "Put"
         contract_label = f"{option_label} {amount(selected_strike)}"
@@ -613,10 +624,27 @@ def show_calculator(markets, market, side):
         remove_column.button("×", key=f"remove-{control_key}", help=f"Remove {contract_label} calendar",
                              on_click=remove_calendar, args=(selection_key, (code, selected_strike)),
                              width="stretch")
+        sized_contracts.append((code, selected_strike, lots))
+    show_live_strategy(asset, near_expiry, far_expiry, strike, sized_contracts)
+
+
+@st.fragment(run_every=1)
+def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
+    try:
+        markets, _ = option_chains()
+    except (OSError, ValueError):
+        st.info("Waiting for Delta quotes to update your strategy.")
+        return
+    option_types = markets.get(asset, {})
+    pairs = []
+    rows = []
+    spot = None
+    for code, selected_strike, lots in contracts:
         chain = option_types.get(code, {})
         near = chain.get(near_expiry, {}).get(selected_strike, {})
         far = chain.get(far_expiry, {}).get(selected_strike, {})
         sell_bid, buy_ask = quote(near, "best_bid"), quote(far, "best_ask")
+        spot = positive_number(near.get("spot_price")) or spot
         rows.extend([
             {"Side": side_name, "Contract": ticker.get("symbol", "Unavailable"), "Lots": lots,
              "Entry quote": amount(premium)}
@@ -631,7 +659,7 @@ def show_calculator(markets, market, side):
         pairs.append((code == "C", selected_strike, quantity, (buy_ask - sell_bid) * quantity, market_iv))
     st.dataframe(rows, hide_index=True, width="stretch")
     if len(pairs) != len(contracts):
-        st.info("Every pair needs matching contract sizes and an earlier bid and later ask. Refresh quotes or remove an unavailable selection.")
+        st.info("Every pair needs matching contract sizes, an earlier bid, and a later ask. Remove any unavailable selection to price the remaining pairs.")
         return
 
     debit = sum(pair[3] for pair in pairs)
@@ -639,7 +667,7 @@ def show_calculator(markets, market, side):
 
     st.subheader("Combined payoff at the earlier expiry")
     if any(pair[4] is None for pair in pairs):
-        st.info("Delta mark IV is unavailable for a later option. Refresh quotes or remove that pair to see the payoff.")
+        st.info("Waiting for Delta mark IV for a later option. Remove that pair to price the remaining selections.")
         return
     show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike)
 
