@@ -473,9 +473,11 @@ def show_calculator(markets, market, side):
         option_label = "Call" if code == "C" else "Put"
         contract_label = f"{option_label} {amount(selected_strike)}"
         control_key = f"{selection_key}-{code}-{selected_strike}"
+        lots_key = f"{control_key}-lots"
+        st.session_state.setdefault(lots_key, 100 if asset == "ETH" else 1)
         quantity_column, remove_column = st.columns([8, 1], vertical_alignment="bottom")
         lots = quantity_column.number_input(f"{contract_label} quantity (lots per leg)",
-                                            min_value=1, step=1, key=f"{control_key}-lots")
+                                            min_value=1, step=1, key=lots_key)
         remove_column.button("×", key=f"remove-{control_key}", help=f"Remove {contract_label} calendar",
                              on_click=remove_calendar, args=(selection_key, (code, selected_strike)),
                              width="stretch")
