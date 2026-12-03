@@ -1,7 +1,6 @@
 """Standalone Delta India calendar spread calculator."""
 
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
@@ -14,7 +13,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from delta_positions import credentials, open_option_positions, position_error_label, running_trade
+from delta_positions import credentials, open_option_positions, position_error_label
 from delta_quotes import fetch_quotes
 from strategy_state import load_strategy, save_strategy, strategy_key
 
@@ -362,37 +361,22 @@ def show_positions(markets, positions, detail):
     if not positions:
         section.info("No open option positions.")
         return
-    tickers = {ticker["symbol"]: ticker for types in markets.values()
-               for chains in types.values() for strikes in chains.values() for ticker in strikes.values()}
-    rows = []
-    totals = {}
-    for position in positions:
-        ticker = tickers.get(position["symbol"], {})
-        trade = running_trade(position, ticker)
-        short = trade["size"] < 0
-        exit_price = quote(ticker, "best_ask" if short else "best_bid")
-        exit_label = "Best ask" if short else "Best bid"
-        exit_pnl = trade.get("runningPnl")
-        currency = trade.get("quoteCurrency")
-        totals.setdefault(currency, []).append(Decimal(exit_pnl) if exit_pnl is not None else None)
-        rows.append({
-            "Contract": trade["symbol"],
-            "Side": "Short" if short else "Long",
-            "Lots": abs(trade["size"]),
-            "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
-            "Best exit quote": f"{exit_label} {amount(exit_price)}" if exit_price is not None else f"{exit_label} unavailable",
-            "Running P&L before fees": exit_pnl if exit_pnl is not None else "—",
-        })
-    section.dataframe(rows, hide_index=True, width="stretch")
-    formatted_totals = []
-    for currency, values in totals.items():
-        suffix = f" {currency or '(currency unavailable)'}" if len(totals) > 1 else ""
-        total = sum(values) if all(value is not None for value in values) else None
-        formatted_totals.append(amount(total) + suffix)
-    section.metric("Total running P&L before fees", " / ".join(formatted_totals))
-    if any(value is None for values in totals.values() for value in values):
-        section.caption("A total is unavailable if any position in that currency lacks the data needed to price its exit.")
-    section.caption("Running P&L uses Delta’s best bid for longs and best ask for shorts. Actual fills can differ.")
+    symbols = {position["symbol"] for position in positions}
+    tickers = [
+        {"symbol": ticker["symbol"], "contract_value": ticker.get("contract_value"),
+         "quotes": ticker.get("quotes") or {}}
+        for types in markets.values() for chains in types.values() for strikes in chains.values()
+        for ticker in strikes.values() if ticker["symbol"] in symbols
+    ]
+    with section:
+        live_positions(data={
+            "api": API,
+            "positions": [{"symbol": row["symbol"], "size": row["size"], "entry": row["entry"],
+                           "contractValue": row.get("contractValue"), "currency": row.get("quoteCurrency")}
+                          for row in positions],
+            "tickers": tickers,
+        }, key="live-open-positions")
+    section.caption("Running P&L uses Delta's best bid for longs and best ask for shorts. Actual fills can differ.")
     if show_payoff:
         with section:
             show_open_positions_payoff(markets, positions)
@@ -452,6 +436,40 @@ def show_open_positions_payoff(markets, positions):
               amount(sum(current)) if all(value is not None for value in current) else "—")
     pairs = [pair for pair, _, _ in matched]
     show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
+
+live_positions = st.components.v2.component(
+    "live_open_positions",
+    html="""
+    <div class="live-positions">
+      <div class="positions-scroll" tabindex="0" aria-label="Open option positions">
+        <table>
+          <thead><tr><th>Contract</th><th>Side</th><th>Lots</th><th>Entry premium</th>
+          <th>Best exit quote</th><th>Running P&amp;L before fees</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="total-label">Total running P&amp;L before fees</p>
+      <p class="position-total"></p>
+      <p class="position-status"></p>
+    </div>
+    """,
+    js=Path(__file__).with_name("live_positions.js").read_text(encoding="utf-8"),
+    css="""
+    .positions-scroll { overflow: auto; max-height: 360px; border-radius: .4rem;
+                        border: 1px solid var(--st-border-color, #d5d9df); }
+    .positions-scroll table { width: 100%; border-collapse: collapse; white-space: nowrap;
+                              font-size: .875rem; font-variant-numeric: tabular-nums; }
+    .positions-scroll th, .positions-scroll td { padding: .45rem .65rem; text-align: left;
+                                                  border-bottom: 1px solid var(--st-border-color, #d5d9df); }
+    .positions-scroll th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
+    .positions-scroll th:nth-child(n+3), .positions-scroll td:nth-child(n+3) { text-align: right; }
+    .live-positions p { margin: .5rem 0 0; }
+    .live-positions p:empty { display: none; }
+    .total-label, .position-status { font-size: .875rem; }
+    .position-total { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+    """,
+)
+
 
 daily_comparison = st.components.v2.component(
     "daily_expiry_comparison",
