@@ -1,7 +1,6 @@
 """Standalone Delta India calendar spread calculator."""
 
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
@@ -375,7 +374,7 @@ def show_positions(markets, positions, detail):
         mark_pnl = ((mark - entry_price) * trade["size"] * multiplier
                     if mark is not None and entry_price is not None and multiplier is not None else None)
         currency = trade.get("quoteCurrency")
-        totals.setdefault(currency, []).append((mark_pnl, Decimal(exit_pnl) if exit_pnl is not None else None))
+        totals.setdefault(currency, []).append(mark_pnl)
         rows.append({
             "Contract": trade["symbol"],
             "Side": "Short" if short else "Long",
@@ -387,17 +386,14 @@ def show_positions(markets, positions, detail):
             "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
         })
     section.dataframe(rows, hide_index=True, width="stretch")
-    mark_column, exit_column = section.columns(2)
+    formatted_totals = []
     for currency, values in totals.items():
-        suffix = f" ({currency or 'currency unavailable'})" if len(totals) > 1 else ""
-        for column, label, components in zip(
-            (mark_column, exit_column), ("Total mark P&L before fees", "Total estimated exit P&L before fees"),
-            zip(*values),
-        ):
-            total = sum(components) if all(value is not None for value in components) else None
-            column.metric(label + suffix, amount(total))
-    if any(value is None for values in totals.values() for pair in values for value in pair):
-        section.caption("A total is unavailable if any position in that currency is missing a price.")
+        suffix = f" {currency or '(currency unavailable)'}" if len(totals) > 1 else ""
+        total = sum(values) if all(value is not None for value in values) else None
+        formatted_totals.append(amount(total) + suffix)
+    section.metric("Total running P&L before fees", " / ".join(formatted_totals))
+    if any(value is None for values in totals.values() for value in values):
+        section.caption("A total is unavailable if any position in that currency is missing a mark price.")
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
