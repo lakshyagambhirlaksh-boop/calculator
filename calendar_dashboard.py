@@ -429,31 +429,31 @@ def show_daily_comparison(markets):
         column.markdown(f"**{asset}**")
         option_types = markets.get(asset, {})
         listed = {day for chain in option_types.values() for day in chain}
-        for pair_column, (near_day, far_day) in zip(column.columns(2), pairs):
-            pair_column.markdown(f"**{near_day:%d %b} / {far_day:%d %b}**")
+        for near_day, far_day in pairs:
+            column.markdown(f"**{near_day:%d %b} / {far_day:%d %b}**")
             missing = [day.strftime("%d %b") for day in (near_day, far_day) if day not in listed]
             if missing:
-                pair_column.caption("No listed expiry on " + ", ".join(missing) + ".")
+                column.caption("No listed expiry on " + ", ".join(missing) + ".")
                 continue
-            rows = []
-            for code, side in (("C", "Call"), ("P", "Put")):
+            for side_column, (code, side) in zip(column.columns(2), (("C", "Calls"), ("P", "Puts"))):
+                side_column.markdown(f"**{side}**")
                 chain = option_types.get(code, {})
                 near, far = chain.get(near_day, {}), chain.get(far_day, {})
-                for strike in near.keys() & far.keys():
+                rows = []
+                for strike in sorted(near.keys() & far.keys()):
                     bid = quote(near[strike], "best_bid")
                     ask = quote(far[strike], "best_ask")
                     if bid is not None and ask is not None:
                         rows.append({
-                            "Strike": strike, "Type": side,
+                            "Strike": strike,
                             "Bid minus ask": f"{amount(bid)} \u2212 {amount(ask)} = {amount(bid - ask)}",
                         })
-            if rows:
-                pair_column.dataframe(sorted(rows, key=lambda row: (row["Strike"], row["Type"])),
-                                     hide_index=True, width="stretch", column_config={
-                                         "Strike": st.column_config.NumberColumn("Strike", format="localized")
-                                     })
-            else:
-                pair_column.caption("No matching strikes with both quotes.")
+                if rows:
+                    side_column.dataframe(rows, hide_index=True, width="stretch", height=360, column_config={
+                        "Strike": st.column_config.NumberColumn("Strike", format="localized", width="small"),
+                    })
+                else:
+                    side_column.caption("No matching strikes with both quotes.")
 
 
 def main():
