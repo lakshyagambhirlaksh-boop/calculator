@@ -44,6 +44,10 @@ function element(tag, text) {
     return node;
 }
 
+function updateText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+}
+
 function makeTable(container, side) {
     container.append(element("strong", side));
     const viewport = element("div");
@@ -70,7 +74,7 @@ function renderTable(view, near, far) {
             const row = previous.get(strike) ?? element("tr");
             if (!row.cells.length) row.append(element("td", number.format(strike)), element("td"));
             const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
-            if (row.cells[1].textContent !== value) row.cells[1].textContent = value;
+            updateText(row.cells[1], value);
             next.set(strike, row);
         }
     }
@@ -83,14 +87,14 @@ function renderTable(view, near, far) {
     view.rows = next;
     view.viewport.hidden = next.size === 0;
     view.notice.hidden = next.size > 0;
-    view.notice.textContent = !near || !far ? "Expiry unavailable." : "No matching strikes with both quotes.";
+    updateText(view.notice, !near || !far ? "Expiry unavailable." : "No matching strikes with both quotes.");
 }
 
 export default function ({ parentElement, data }) {
     const root = parentElement.querySelector(".daily-quotes");
     root.replaceChildren();
     const futures = element("p");
-    const status = element("p", "Loading Delta quotes…");
+    const status = element("p");
     const grid = element("div");
     grid.className = "asset-grid";
     root.append(futures, element("p", "Earlier bid minus later ask per underlying unit. A negative result is a debit."), status, grid);
@@ -116,18 +120,18 @@ export default function ({ parentElement, data }) {
     grid.hidden = true;
 
     function render({ chains, futures: prices, first }) {
-        futures.textContent = assets.map(asset =>
+        updateText(futures, assets.map(asset =>
             prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
-        ).join(" · ");
+        ).join(" · "));
         grid.hidden = first === null;
-        status.textContent = first === null ? "Delta has no upcoming ETH or BTC option expiries." : "";
+        updateText(status, first === null ? "Delta has no upcoming ETH or BTC option expiries." : "");
         if (first === null) return;
         views.forEach((pairs, assetIndex) => {
             const chain = chains[assets[assetIndex]];
             pairs.forEach(({ heading, tables }, index) => {
                 const near = first + dayMs * index;
                 const far = near + dayMs;
-                heading.textContent = `${dateLabel.format(near)} / ${dateLabel.format(far)}`;
+                updateText(heading, `${dateLabel.format(near)} / ${dateLabel.format(far)}`);
                 tables.forEach((table, sideIndex) => {
                     const code = sides[sideIndex][0];
                     renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code]);
@@ -142,6 +146,7 @@ export default function ({ parentElement, data }) {
     let active = true;
     let timer;
     let controller;
+    let lastSuccess = performance.now();
     async function refresh() {
         const started = performance.now();
         controller = new AbortController();
@@ -150,9 +155,14 @@ export default function ({ parentElement, data }) {
             const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
             const payload = await response.json();
             if (!response.ok || !payload.success || !Array.isArray(payload.result)) throw new Error("Delta quotes unavailable");
-            if (active) render(snapshot(payload.result));
+            if (active) {
+                render(snapshot(payload.result));
+                lastSuccess = performance.now();
+            }
         } catch {
-            if (active) status.textContent = grid.hidden ? "Delta quotes unavailable. Retrying…" : "Showing last available Delta quotes.";
+            if (active && performance.now() - lastSuccess >= 5000) {
+                updateText(status, grid.hidden ? "Delta quotes unavailable." : "Showing last available Delta quotes.");
+            }
         } finally {
             clearTimeout(timeout);
             if (active) timer = setTimeout(refresh, Math.max(0, 1000 - (performance.now() - started)));
