@@ -48,6 +48,11 @@ def keep_valid_choice(key, choices, default):
         st.session_state[key] = default
 
 
+def remove_calendar(selection_key, contract):
+    selections = st.session_state.get(selection_key, [])
+    st.session_state[selection_key] = [selection for selection in selections if selection != contract]
+
+
 def finite_number(value):
     try:
         number = float(value)
@@ -426,8 +431,14 @@ def main():
     rows = []
     for code, selected_strike in contracts:
         option_label = "Call" if code == "C" else "Put"
-        lots = st.number_input(f"{option_label} {amount(selected_strike)} quantity (lots per leg)",
-                               min_value=1, step=1, key=f"{selection_key}-{code}-{selected_strike}-lots")
+        contract_label = f"{option_label} {amount(selected_strike)}"
+        control_key = f"{selection_key}-{code}-{selected_strike}"
+        quantity_column, remove_column = st.columns([8, 1], vertical_alignment="bottom")
+        lots = quantity_column.number_input(f"{contract_label} quantity (lots per leg)",
+                                            min_value=1, step=1, key=f"{control_key}-lots")
+        remove_column.button("×", key=f"remove-{control_key}", help=f"Remove {contract_label} calendar",
+                             on_click=remove_calendar, args=(selection_key, (code, selected_strike)),
+                             width="stretch")
         chain = option_types.get(code, {})
         near = chain.get(near_expiry, {}).get(selected_strike, {})
         far = chain.get(far_expiry, {}).get(selected_strike, {})
