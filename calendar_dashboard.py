@@ -387,6 +387,45 @@ def show_positions(markets, positions, detail):
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
+def show_daily_comparison(asset, option_types):
+    st.subheader(f"{asset} daily expiry comparison")
+    today = datetime.now(IST).date()
+    expiries = {expiry for chain in option_types.values() for expiry in chain}
+    starts = sorted(expiry for expiry in expiries if expiry >= today and expiry + timedelta(days=1) in expiries)
+    if not starts:
+        st.info("Delta has no two consecutive listed expiry dates for this underlying.")
+        return
+    earlier = st.selectbox(
+        "Daily expiry pair",
+        starts,
+        format_func=lambda day: f"{day:%d %b %Y} / {day + timedelta(days=1):%d %b %Y}",
+        key=f"daily-comparison-{asset}",
+    )
+    later = earlier + timedelta(days=1)
+    rows = {}
+    for code, label in (("C", "Call"), ("P", "Put")):
+        chain = option_types.get(code, {})
+        near, far = chain.get(earlier, {}), chain.get(later, {})
+        for strike in near.keys() & far.keys():
+            bid = quote(near[strike], "best_bid")
+            ask = quote(far[strike], "best_ask")
+            rows.setdefault(strike, {"Strike": strike}).update({
+                f"{label} earlier bid": bid,
+                f"{label} later ask": ask,
+                f"{label} bid − ask": bid - ask if bid is not None and ask is not None else None,
+            })
+    if not rows:
+        st.info("These expiries have no matching call or put strikes.")
+        return
+    order = ["Call earlier bid", "Call later ask", "Call bid − ask", "Strike",
+             "Put earlier bid", "Put later ask", "Put bid − ask"]
+    frame = pd.DataFrame([rows[strike] for strike in sorted(rows)], columns=order, dtype=float)
+    st.caption("Premium difference per underlying unit. Positive is a credit, negative is a debit.")
+    st.dataframe(frame, hide_index=True, width="stretch", column_config={
+        name: st.column_config.NumberColumn(name, format="localized") for name in order
+    })
+
+
 def main():
     st.set_page_config(page_title="Calendar Spread Calculator", layout="wide", initial_sidebar_state="expanded")
     st.title("Calendar Spread Calculator")
@@ -410,6 +449,8 @@ def main():
         st.info("Delta returned no listed options.")
     else:
         show_calculator(markets, market, side)
+        asset = st.session_state["underlying"]
+        show_daily_comparison(asset, markets[asset])
     show_positions(markets, positions, detail)
 
 
