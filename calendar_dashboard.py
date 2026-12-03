@@ -279,18 +279,26 @@ def show_payoff_chart(pnl, asset, strikes, spot, scenario_spot, roots):
     markers.extend({"price": root, "level": "Breakeven"} for root in roots)
     if spot is not None:
         markers.append({"price": spot, "level": "Current spot"})
+    markers = [{**marker, "pnl": pnl(marker["price"])} for marker in markers]
+    price_tooltips = [
+        alt.Tooltip("price:Q", title="Settlement price", format=",.4f"),
+        alt.Tooltip("pnl:Q", title="Estimated net P&L", format="+,.6f"),
+    ]
     guides = alt.Chart(alt.Data(values=markers)).mark_rule(strokeDash=[4, 4]).encode(
         x=x, color=alt.Color("level:N", title=None, scale=alt.Scale(
             domain=["Current spot", "Strike", "Breakeven"], range=["#287daa", "#8665b3", "#aa7335"])),
-        tooltip=[alt.Tooltip("level:N", title="Price level"), alt.Tooltip("price:Q", title="Price", format=",.4f")],
+        tooltip=[alt.Tooltip("level:N", title="Price level"), *price_tooltips],
     )
-    hover = alt.selection_point(fields=["price"], nearest=True, on="pointerover", clear="pointerout", empty=False)
-    cursor = curve.mark_rule(color="#87929e", opacity=0.7).encode(
-        tooltip=[alt.Tooltip("price:Q", title="Settlement price", format=",.4f"),
-                 alt.Tooltip("pnl:Q", title="Net P&L", format="+,.6f")],
-    ).transform_filter(hover)
-    hover_targets = curve.mark_point(opacity=0).add_params(hover)
-    st.altair_chart(alt.layer(*areas, zero, line, guides, cursor, hover_targets).properties(height=350),
+    hover = alt.selection_point(fields=["price"], nearest=True, on="pointerover, click",
+                                clear="pointerout", empty=False)
+    selected = curve.transform_filter(hover)
+    cursor = selected.mark_rule(color="#87929e", opacity=0.7).encode(tooltip=price_tooltips)
+    dot = selected.mark_point(color="#6574d8", filled=True, size=70).encode(y=y, tooltip=price_tooltips)
+    readout = selected.transform_calculate(
+        pnl_text="'P&L ' + format(datum.pnl, '+,.2f')"
+    ).mark_text(color="#6574d8", fontWeight="bold", dy=-15).encode(y=y, text="pnl_text:N")
+    hover_targets = curve.mark_point(opacity=0).encode(tooltip=price_tooltips).add_params(hover)
+    st.altair_chart(alt.layer(*areas, zero, line, guides, cursor, dot, readout, hover_targets).properties(height=350),
                     width="stretch")
 
     with st.expander("Payoff table"):
