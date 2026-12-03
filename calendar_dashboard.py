@@ -10,7 +10,6 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import altair as alt
-import pandas as pd
 import streamlit as st
 
 from delta_positions import credentials, open_option_positions, position_error_label
@@ -70,7 +69,7 @@ def positive_number(value):
     return number if number is not None and number > 0 else None
 
 
-@st.cache_data(ttl=10, show_spinner=False)
+@st.cache_data(ttl=1, show_spinner=False)
 def option_chains():
     markets = {}
     for ticker in fetch_quotes(API):
@@ -144,34 +143,25 @@ def show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, sele
     selected_strike = st.session_state.get(f"strike-{asset}-{selected_type}-{near_expiry}-{far_expiry}")
     rows = []
     for strike in listed_strikes:
-        row = {"Strike": strike}
-        for code, side, chain in (("C", "Call", expiry_calls), ("P", "Put", expiry_puts)):
-            ticker = chain.get(strike, {})
-            greeks = ticker.get("greeks") or {}
-            selected = (code, strike) in saved
-            row.update({
-                f"{side} delta": finite_number(greeks.get("delta")),
-                f"{side} theta": finite_number(greeks.get("theta")),
-                f"{side} ask": quote(ticker, "best_ask"),
-                f"{side} bid": quote(ticker, "best_bid"),
-                f"Select {side.lower()}": ("●" if selected else "○") if ticker and strike in eligible[code] else "",
-            })
+        row = {"strike": strike}
+        for code, chain in (("C", expiry_calls), ("P", expiry_puts)):
+            ticker = chain.get(strike)
+            if ticker is not None:
+                row[code] = {
+                    "ticker": {"symbol": ticker["symbol"], "quotes": ticker.get("quotes"), "greeks": ticker.get("greeks")},
+                    "selectable": strike in eligible[code],
+                    "selected": (code, strike) in saved,
+                }
         rows.append(row)
-    order = ["Call theta", "Call delta", "Call bid", "Call ask", "Select call", "Strike", "Select put",
-             "Put bid", "Put ask", "Put delta", "Put theta"]
-    frame = pd.DataFrame(rows, columns=order)
-    table_key = f"chain-{asset}-{near_expiry}-{far_expiry}-{expiry}-{hash(tuple(listed_strikes))}"
+    table_key = f"chain-{asset}-{near_expiry}-{far_expiry}-{expiry}"
 
     def select_contract():
-        cells = st.session_state[table_key]["selection"]["cells"]
-        if not cells:
+        event = st.session_state.get(table_key, {}).get("contract")
+        if not isinstance(event, dict):
             return
-        row, column = cells[0]
-        code = {"Select call": "C", "Select put": "P"}.get(column)
-        if code is None:
-            return
-        strike = rows[row]["Strike"]
-        if not rows[row][column]:
+        code, strike = event.get("side"), positive_number(event.get("strike"))
+        if (code not in ("C", "P") or strike not in eligible[code]
+                or not any(row["strike"] == strike and code in row for row in rows)):
             st.session_state[f"chain-unavailable-{asset}"] = True
             return
         contract = (code, strike)
@@ -181,40 +171,16 @@ def show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, sele
         else:
             selections.append(contract)
         st.session_state[selection_key] = selections
-        st.session_state[table_key] = {"selection": {"rows": [], "columns": [], "cells": []}}
         if selections:
-            focus = contract if contract in selections else selections[-1]
-            set_focus(focus)
+            active_code, active_strike = contract if contract in selections else selections[-1]
+            st.session_state[f"spread-type-{asset}"] = active_code
+            st.session_state[f"strike-{asset}-{active_code}-{near_expiry}-{far_expiry}"] = active_strike
 
-    def set_focus(contract):
-        code, strike = contract
-        st.session_state[f"spread-type-{asset}"] = code
-        st.session_state[f"strike-{asset}-{code}-{near_expiry}-{far_expiry}"] = strike
-
-    styled = (
-        frame.style
-        .set_properties(subset=["Call bid", "Put bid"], color="#00806e")
-        .set_properties(subset=["Call ask", "Put ask"], color="#b84b54")
-        .set_properties(subset=["Select call", "Select put"], color="#3568b0", **{"font-weight": "bold"})
-        .apply(lambda row: ["background-color: rgba(13, 148, 136, 0.22); font-weight: bold"] * len(row)
-               if row["Strike"] == atm_strike else [""] * len(row), axis=1)
-        .apply(lambda column: [
-            "background-color: rgba(59, 130, 246, 0.18); font-weight: bold"
-            if value == selected_strike and value != atm_strike else ""
-            for value in column
-        ], subset=["Strike"])
+    live_option_chain(
+        data={"api": API, "asset": asset, "expiry": expiry.strftime("%d-%m-%Y"),
+              "rows": rows, "atm": atm_strike, "selectedStrike": selected_strike},
+        key=table_key, default={"contract": None}, on_contract_change=select_contract,
     )
-    config = {
-        name: st.column_config.NumberColumn(
-            name, format="%.4f" if name.endswith(("delta", "theta")) else "localized"
-        )
-        for name in order if not name.startswith("Select ")
-    }
-    for label in ("Select call", "Select put"):
-        config[label] = st.column_config.TextColumn(label, width=96, alignment="center",
-                                                    help="Click a circle to select this side and strike.")
-    st.dataframe(styled, hide_index=True, width="stretch", row_height=30, column_config=config,
-                 key=table_key, on_select=select_contract, selection_mode="single-cell")
 
 
 def breakeven_prices(pnl, strikes):
@@ -445,6 +411,31 @@ def show_open_positions_payoff(markets, positions):
               amount(sum(current)) if all(value is not None for value in current) else "—")
     pairs = [pair for pair, _, _ in matched]
     show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
+
+live_option_chain = st.components.v2.component(
+    "live_option_chain",
+    html='<div class="live-chain"><div class="chain-scroll" tabindex="0" aria-label="Option chain">'
+         '<table><thead></thead><tbody></tbody></table></div><p class="chain-status"></p></div>',
+    js=Path(__file__).with_name("live_option_chain.js").read_text(encoding="utf-8"),
+    css="""
+    .chain-scroll { overflow: auto; max-height: 420px; border: 1px solid var(--st-border-color, #d5d9df);
+                    border-radius: .4rem; }
+    .live-chain table { width: 100%; border-collapse: collapse; font-size: .875rem; white-space: nowrap;
+                        font-variant-numeric: tabular-nums; }
+    .live-chain th, .live-chain td { text-align: center; padding: .25rem .45rem;
+                                     border-bottom: 1px solid var(--st-border-color, #d5d9df); }
+    .live-chain th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
+    .live-chain .bid { color: #00806e; }
+    .live-chain .ask { color: #b84b54; }
+    .live-chain .atm { background: rgba(13, 148, 136, .22); font-weight: bold; }
+    .live-chain .selected-strike { font-weight: bold; }
+    .live-chain button { border: 0; background: transparent; color: #3568b0; min-width: 2rem;
+                         cursor: pointer; font: inherit; }
+    .chain-status { font-size: .875rem; margin: .25rem 0 0; }
+    .chain-status:empty { display: none; }
+    """,
+)
+
 
 live_spot = st.components.v2.component(
     "live_spot_price",
