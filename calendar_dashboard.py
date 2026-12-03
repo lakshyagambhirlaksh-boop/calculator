@@ -400,32 +400,36 @@ def show_daily_comparison(markets):
     first = min(expiries)
     days = [first + timedelta(days=offset) for offset in range(3)]
     pairs = list(zip(days, days[1:]))
-    labels = [f"{near:%d %b} / {far:%d %b}" for near, far in pairs]
     st.caption("Earlier bid minus later ask per underlying unit. A negative result is a debit.")
     for column, asset in zip(st.columns(2), assets):
         column.markdown(f"**{asset}**")
         option_types = markets.get(asset, {})
         listed = {day for chain in option_types.values() for day in chain}
-        rows = {}
-        for label, (near_day, far_day) in zip(labels, pairs):
+        for pair_column, (near_day, far_day) in zip(column.columns(2), pairs):
+            pair_column.markdown(f"**{near_day:%d %b} / {far_day:%d %b}**")
+            missing = [day.strftime("%d %b") for day in (near_day, far_day) if day not in listed]
+            if missing:
+                pair_column.caption("No listed expiry on " + ", ".join(missing) + ".")
+                continue
+            rows = []
             for code, side in (("C", "Call"), ("P", "Put")):
                 chain = option_types.get(code, {})
                 near, far = chain.get(near_day, {}), chain.get(far_day, {})
                 for strike in near.keys() & far.keys():
-                    row = rows.setdefault((strike, side), {"Strike": strike, "Type": side, **dict.fromkeys(labels)})
                     bid = quote(near[strike], "best_bid")
                     ask = quote(far[strike], "best_ask")
                     if bid is not None and ask is not None:
-                        row[label] = f"{amount(bid)} \u2212 {amount(ask)} = {amount(bid - ask)}"
-        frame = pd.DataFrame([rows[key] for key in sorted(rows)], columns=["Strike", "Type", *labels])
-        column.dataframe(frame, hide_index=True, width="stretch", column_config={
-            "Strike": st.column_config.NumberColumn("Strike", format="localized")
-        })
-        missing = [day.strftime("%d %b") for day in days if day not in listed]
-        if missing:
-            column.caption("No listed expiry on " + ", ".join(missing) + ".")
-        elif not rows:
-            column.caption("No matching strikes for these expiry pairs.")
+                        rows.append({
+                            "Strike": strike, "Type": side,
+                            "Bid minus ask": f"{amount(bid)} \u2212 {amount(ask)} = {amount(bid - ask)}",
+                        })
+            if rows:
+                pair_column.dataframe(sorted(rows, key=lambda row: (row["Strike"], row["Type"])),
+                                     hide_index=True, width="stretch", column_config={
+                                         "Strike": st.column_config.NumberColumn("Strike", format="localized")
+                                     })
+            else:
+                pair_column.caption("No matching strikes with both quotes.")
 
 
 def main():
