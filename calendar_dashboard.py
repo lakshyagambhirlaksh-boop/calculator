@@ -350,9 +350,10 @@ def connection_sidebar(market_connected):
 
 def show_positions(markets, positions, detail):
     section = st.container(border=True)
-    heading, actions = section.columns([4, 1], vertical_alignment="center")
+    heading, actions, payoff = section.columns([4, 1.4, 1], vertical_alignment="center")
     heading.subheader("Open option positions")
     actions.button("Refresh positions", on_click=st.session_state.pop, args=("_positions_snapshot", None))
+    show_payoff = payoff.toggle("Payoff", disabled=not positions)
     if positions is None:
         section.info(detail)
         return
@@ -396,6 +397,59 @@ def show_positions(markets, positions, detail):
         section.caption("A total is unavailable if any position in that currency is missing a mark price.")
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
+    if show_payoff:
+        with section:
+            show_open_positions_payoff(markets, positions)
+
+
+def show_open_positions_payoff(markets, positions):
+    st.subheader("Open positions payoff")
+    by_symbol = {position["symbol"]: position for position in positions}
+    groups = {}
+    spots = {}
+    for asset, types in markets.items():
+        for code, chain in types.items():
+            by_strike = {}
+            for expiry, strikes in sorted(chain.items()):
+                for strike, ticker in strikes.items():
+                    position = by_symbol.get(ticker["symbol"])
+                    if position is None:
+                        continue
+                    multiplier = (positive_number(ticker.get("contract_value"))
+                                  or positive_number(position.get("contractValue")))
+                    entry = positive_number(position["entry"])
+                    if entry is None or multiplier is None:
+                        continue
+                    iv = quote(ticker, "mark_iv") or positive_number(ticker.get("mark_vol"))
+                    by_strike.setdefault(strike, []).append((expiry, position, multiplier, entry, iv))
+                    if (spot := positive_number(ticker.get("spot_price"))) is not None:
+                        spots.setdefault(asset, spot)
+            for strike, legs in by_strike.items():
+                for index, (near, short, short_size, sold, _) in enumerate(legs):
+                    if short["size"] >= 0:
+                        continue
+                    for far, long, long_size, bought, iv in legs[index + 1:]:
+                        if long["size"] <= 0 or short_size != long_size or iv is None:
+                            continue
+                        lots = min(-short["size"], long["size"])
+                        quantity = lots * short_size
+                        groups.setdefault((asset, near, far), []).append(
+                            ((code == "C", strike, quantity, (bought - sold) * quantity, iv), 2 * lots)
+                        )
+    if not groups:
+        st.info("No open calendar pairs can be priced. A pair needs an earlier short and later long of the same "
+                "strike and option type, with entry prices, matching contract sizes, and Delta mark IV.")
+        return
+    asset, near, far = group = st.selectbox(
+        "Open calendar expiries", sorted(groups),
+        format_func=lambda group: f"{group[0]} · {group[1]:%d %b %Y} / {group[2]:%d %b %Y}",
+    )
+    matched = groups[group]
+    included_lots = sum(lots for _, lots in matched)
+    open_lots = sum(abs(position["size"]) for position in positions)
+    st.caption(f"Uses actual entry prices and {included_lots:,} of {open_lots:,} open lots across the matched legs.")
+    pairs = [pair for pair, _ in matched]
+    show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1])
 
 @st.cache_data(ttl=1, show_spinner=False)
 def daily_futures_prices():
@@ -592,11 +646,15 @@ def show_calculator(markets, market, side):
     st.metric("Entry debit before fees" if debit >= 0 else "Entry credit before fees", amount(abs(debit)))
 
     st.subheader("Combined payoff at the earlier expiry")
-    scenario_spot = spot if spot is not None else strike
     if any(pair[4] is None for pair in pairs):
         st.info("Delta mark IV is unavailable for a later option. Refresh quotes or remove that pair to see the payoff.")
         return
+    show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike)
 
+
+def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike):
+    debit = sum(pair[3] for pair in pairs)
+    scenario_spot = spot if spot is not None else strike
     years = (far_expiry - near_expiry).days / 365
 
     def pnl(settlement_price):
