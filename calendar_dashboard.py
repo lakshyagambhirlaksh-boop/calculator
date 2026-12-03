@@ -387,43 +387,45 @@ def show_positions(markets, positions, detail):
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
-def show_daily_comparison(asset, option_types):
-    st.subheader(f"{asset} daily expiry comparison")
+def show_daily_comparison(markets):
+    st.subheader("Daily expiry comparison")
     today = datetime.now(IST).date()
-    expiries = {expiry for chain in option_types.values() for expiry in chain}
-    starts = sorted(expiry for expiry in expiries if expiry >= today and expiry + timedelta(days=1) in expiries)
-    if not starts:
-        st.info("Delta has no two consecutive listed expiry dates for this underlying.")
+    assets = ("ETH", "BTC")
+    expiries = {day for asset in assets for chain in markets.get(asset, {}).values()
+                for day in chain if day >= today}
+    if not expiries:
+        st.info("Delta has no upcoming ETH or BTC option expiries.")
         return
-    earlier = st.selectbox(
-        "Daily expiry pair",
-        starts,
-        format_func=lambda day: f"{day:%d %b %Y} / {day + timedelta(days=1):%d %b %Y}",
-        key=f"daily-comparison-{asset}",
-    )
-    later = earlier + timedelta(days=1)
-    rows = {}
-    for code, label in (("C", "Call"), ("P", "Put")):
-        chain = option_types.get(code, {})
-        near, far = chain.get(earlier, {}), chain.get(later, {})
-        for strike in near.keys() & far.keys():
-            bid = quote(near[strike], "best_bid")
-            ask = quote(far[strike], "best_ask")
-            rows.setdefault(strike, {"Strike": strike}).update({
-                f"{label} earlier bid": bid,
-                f"{label} later ask": ask,
-                f"{label} bid − ask": bid - ask if bid is not None and ask is not None else None,
-            })
-    if not rows:
-        st.info("These expiries have no matching call or put strikes.")
-        return
-    order = ["Call earlier bid", "Call later ask", "Call bid − ask", "Strike",
-             "Put earlier bid", "Put later ask", "Put bid − ask"]
-    frame = pd.DataFrame([rows[strike] for strike in sorted(rows)], columns=order, dtype=float)
-    st.caption("Premium difference per underlying unit. Positive is a credit, negative is a debit.")
-    st.dataframe(frame, hide_index=True, width="stretch", column_config={
-        name: st.column_config.NumberColumn(name, format="localized") for name in order
-    })
+
+    first = min(expiries)
+    days = [first + timedelta(days=offset) for offset in range(3)]
+    pairs = list(zip(days, days[1:]))
+    labels = [f"{near:%d %b} / {far:%d %b}" for near, far in pairs]
+    st.caption("Earlier bid minus later ask per underlying unit. A negative result is a debit.")
+    for column, asset in zip(st.columns(2), assets):
+        column.markdown(f"**{asset}**")
+        option_types = markets.get(asset, {})
+        listed = {day for chain in option_types.values() for day in chain}
+        rows = {}
+        for label, (near_day, far_day) in zip(labels, pairs):
+            for code, side in (("C", "Call"), ("P", "Put")):
+                chain = option_types.get(code, {})
+                near, far = chain.get(near_day, {}), chain.get(far_day, {})
+                for strike in near.keys() & far.keys():
+                    row = rows.setdefault((strike, side), {"Strike": strike, "Type": side, **dict.fromkeys(labels)})
+                    bid = quote(near[strike], "best_bid")
+                    ask = quote(far[strike], "best_ask")
+                    if bid is not None and ask is not None:
+                        row[label] = f"{amount(bid)} \u2212 {amount(ask)} = {amount(bid - ask)}"
+        frame = pd.DataFrame([rows[key] for key in sorted(rows)], columns=["Strike", "Type", *labels])
+        column.dataframe(frame, hide_index=True, width="stretch", column_config={
+            "Strike": st.column_config.NumberColumn("Strike", format="localized")
+        })
+        missing = [day.strftime("%d %b") for day in days if day not in listed]
+        if missing:
+            column.caption("No listed expiry on " + ", ".join(missing) + ".")
+        elif not rows:
+            column.caption("No matching strikes for these expiry pairs.")
 
 
 def main():
@@ -449,8 +451,7 @@ def main():
         st.info("Delta returned no listed options.")
     else:
         show_calculator(markets, market, side)
-        asset = st.session_state["underlying"]
-        show_daily_comparison(asset, markets[asset])
+        show_daily_comparison(markets)
     show_positions(markets, positions, detail)
 
 
