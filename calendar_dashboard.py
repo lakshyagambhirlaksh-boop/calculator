@@ -69,10 +69,10 @@ def positive_number(value):
     return number if number is not None and number > 0 else None
 
 
-@st.cache_data(ttl=1, show_spinner=False)
-def option_chains():
+@st.cache_data(ttl=0.75, show_spinner=False)
+def option_chains(asset_filter=None):
     markets = {}
-    for ticker in fetch_quotes(API):
+    for ticker in fetch_quotes(API, asset_filter):
         parts = (ticker.get("symbol") or "").split("-")
         if len(parts) != 4 or parts[0] not in {"C", "P"} or ticker.get("product_trading_status") != "operational":
             continue
@@ -631,7 +631,7 @@ def show_calculator(markets, market, side):
 @st.fragment(run_every=1)
 def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
     try:
-        markets, _ = option_chains()
+        markets, _ = option_chains(asset)
     except (OSError, ValueError):
         st.info("Waiting for Delta quotes to update your strategy.")
         return
