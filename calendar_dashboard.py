@@ -381,7 +381,6 @@ def show_positions(markets, positions, detail):
             "Mark P&L before fees": amount(mark_pnl),
             "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
             "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
-            "P&L currency": trade["quoteCurrency"] or "Quote currency",
         })
     section.dataframe(rows, hide_index=True, width="stretch")
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
