@@ -408,8 +408,12 @@ def main():
     positions, detail = connection_sidebar(True)
     if not markets:
         st.info("Delta returned no listed options.")
-        show_positions(markets, positions, detail)
-        return
+    else:
+        show_calculator(markets, market, side)
+    show_positions(markets, positions, detail)
+
+
+def show_calculator(markets, market, side):
     assets = sorted(markets)
     keep_valid_choice("underlying", assets, "ETH" if "ETH" in markets else assets[0])
     asset = market.selectbox("Underlying", assets, key="underlying")
@@ -427,7 +431,6 @@ def main():
     if len(expiries) < 2:
         show_option_chain(option_types, asset, expiry, None, None, option_type)
         st.info("Delta lists one expiry for this asset. A calendar spread needs two.")
-        show_positions(markets, positions, detail)
         return
 
     st.subheader("Spread legs")
@@ -443,7 +446,6 @@ def main():
     if not strikes:
         show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
         st.info("These expiries have no common strikes. Select a different expiry pair.")
-        show_positions(markets, positions, detail)
         return
 
     spot = next((price for ticker in near_chain.values()
@@ -457,7 +459,6 @@ def main():
     spot_column.metric(f"{asset} spot", amount(spot))
 
     show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
-    show_positions(markets, positions, detail)
 
     selection_key = f"spread-selections-{asset}-{near_expiry}-{far_expiry}"
     contracts = st.session_state.get(selection_key, [])
