@@ -2,8 +2,11 @@
 
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
+from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
+from time import monotonic
 from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import altair as alt
 import pandas as pd
@@ -299,62 +302,91 @@ def show_payoff_chart(pnl, asset, strikes, spot, scenario_spot, roots):
                       for label, price in sorted(levels, key=lambda level: level[1])], hide_index=True, width="stretch")
 
 
-@st.fragment
-def show_positions(markets):
-    with st.expander("Open option positions"):
-        if not st.toggle("Show my Delta India positions"):
-            return
-        st.button("Refresh positions")
-        try:
-            auth = credentials()
-        except (OSError, ValueError):
-            st.info("Set DELTA_API_KEY and DELTA_API_SECRET in the local .env file to view positions.")
-            return
-        try:
-            positions = open_option_positions(auth)
-        except HTTPError as error:
-            if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
-                st.warning("Delta rejected this server’s public IP. Add it to the API key’s IP whitelist in Delta India, then refresh positions.")
-            else:
-                st.warning(f"Delta could not load positions (HTTP {error.code}). Check the API key’s account access.")
-            return
-        except (OSError, HTTPException, ValueError, KeyError, TypeError):
-            st.warning("Could not load positions from Delta India. Check the API credentials and access settings.")
-            return
-        if not positions:
-            st.info("No open option positions.")
-            return
-        tickers = {ticker["symbol"]: ticker for types in markets.values()
-                   for chains in types.values() for strikes in chains.values() for ticker in strikes.values()}
-        rows = []
-        for position in positions:
-            ticker = tickers.get(position["symbol"], {})
-            trade = running_trade(position, ticker)
-            short = trade["size"] < 0
-            exit_pnl = trade.get("runningPnl")
-            mark = positive_price(ticker.get("mark_price"))
-            entry_price = positive_price(position["entry"])
-            multiplier = positive_price(ticker.get("contract_value")) or positive_price(position.get("contractValue"))
-            mark_pnl = ((mark - entry_price) * trade["size"] * multiplier
-                        if mark is not None and entry_price is not None and multiplier is not None else None)
-            rows.append({
-                "Contract": trade["symbol"],
-                "Side": "Short" if short else "Long",
-                "Lots": abs(trade["size"]),
-                "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
-                "Delta mark price": amount(mark),
-                "Mark P&L before fees": amount(mark_pnl),
-                "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
-                "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
-                "P&L currency": trade["quoteCurrency"] or "Quote currency",
-            })
-        st.dataframe(rows, hide_index=True, width="stretch")
-        st.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
-                   "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
+@st.cache_data(ttl=60, show_spinner=False)
+def public_ip():
+    try:
+        with urlopen("https://api.ipify.org", timeout=3) as response:
+            return str(IPv4Address(response.read(64).decode("ascii").strip()))
+    except (OSError, HTTPException, ValueError):
+        return "Unavailable"
 
+
+def position_snapshot():
+    try:
+        auth = credentials()
+    except (OSError, ValueError):
+        return None, "Credentials needed", "Add DELTA_API_KEY and DELTA_API_SECRET to this dashboard's .env file."
+    try:
+        return open_option_positions(auth), "Connected", None
+    except HTTPError as error:
+        if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
+            return None, "IP not whitelisted", "Add the public IP shown in the sidebar to the Delta API key's whitelist."
+        return None, "Connection failed", f"Delta returned HTTP {error.code}. Check the API key's account access."
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return None, "Connection failed", "Could not load positions from Delta India. Check the account connection."
+
+
+def connection_sidebar(market_connected):
+    with st.sidebar:
+        st.subheader("Delta Exchange India")
+        st.metric("Public IPv4", public_ip())
+        if market_connected:
+            st.success("Market data connected")
+        else:
+            st.error("Market data unavailable")
+        refresh = st.button("Refresh positions")
+        now = monotonic()
+        cached = st.session_state.get("_positions_snapshot")
+        if refresh or cached is None or now - cached[0] >= 10:
+            cached = now, position_snapshot()
+            st.session_state["_positions_snapshot"] = cached
+        positions, status, detail = cached[1]
+        st.caption("Positions account")
+        if positions is None:
+            st.warning(status)
+        else:
+            st.success(status)
+    return positions, detail
+
+
+def show_positions(markets, positions, detail):
+    st.subheader("Open option positions")
+    if positions is None:
+        st.info(detail)
+        return
+    if not positions:
+        st.info("No open option positions.")
+        return
+    tickers = {ticker["symbol"]: ticker for types in markets.values()
+               for chains in types.values() for strikes in chains.values() for ticker in strikes.values()}
+    rows = []
+    for position in positions:
+        ticker = tickers.get(position["symbol"], {})
+        trade = running_trade(position, ticker)
+        short = trade["size"] < 0
+        exit_pnl = trade.get("runningPnl")
+        mark = positive_price(ticker.get("mark_price"))
+        entry_price = positive_price(position["entry"])
+        multiplier = positive_price(ticker.get("contract_value")) or positive_price(position.get("contractValue"))
+        mark_pnl = ((mark - entry_price) * trade["size"] * multiplier
+                    if mark is not None and entry_price is not None and multiplier is not None else None)
+        rows.append({
+            "Contract": trade["symbol"],
+            "Side": "Short" if short else "Long",
+            "Lots": abs(trade["size"]),
+            "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
+            "Delta mark price": amount(mark),
+            "Mark P&L before fees": amount(mark_pnl),
+            "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
+            "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
+            "P&L currency": trade["quoteCurrency"] or "Quote currency",
+        })
+    st.dataframe(rows, hide_index=True, width="stretch")
+    st.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
+               "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
 def main():
-    st.set_page_config(page_title="Calendar Spread Calculator", layout="wide")
+    st.set_page_config(page_title="Calendar Spread Calculator", layout="wide", initial_sidebar_state="expanded")
     st.title("Calendar Spread Calculator")
     if warning := st.session_state.pop("_strategy_warning", None):
         st.warning(warning)
@@ -367,10 +399,12 @@ def main():
         markets, fetched_at = option_chains()
     except (OSError, ValueError):
         st.error("Delta market data is unavailable. Try refreshing quotes.")
-        show_positions({})
+        positions, detail = connection_sidebar(False)
+        show_positions({}, positions, detail)
         return
     st.caption(f"Quotes fetched at {fetched_at.astimezone(IST):%H:%M:%S} IST")
-    show_positions(markets)
+    positions, detail = connection_sidebar(True)
+    show_positions(markets, positions, detail)
     if not markets:
         st.info("Delta returned no listed options.")
         return

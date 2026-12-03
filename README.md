@@ -11,4 +11,4 @@ python -m pip install -r requirements.txt
 python -m streamlit run calendar_dashboard.py --server.address 127.0.0.1
 ```
 
-The option chain and payoff use public market data. To view open positions, copy `.env.example` to `.env` and enter your Delta India API key and secret locally. Use a key with read access and whitelist the public IP of the machine running the dashboard. Git ignores `.env`. The dashboard displays mark P&L and estimated exit P&L and has no order controls.
+The option chain and payoff use public market data. The left sidebar shows market and account connection status and the public IPv4 of the machine running the dashboard. To load the Open option positions table, copy `.env.example` to `.env` and enter your Delta India API key and secret locally. Use a key with read access and whitelist the IP shown in the sidebar. Git ignores `.env`. The table displays mark P&L and estimated exit P&L.
