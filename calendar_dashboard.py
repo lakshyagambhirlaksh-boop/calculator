@@ -423,7 +423,7 @@ def main():
     selection_key = f"spread-selections-{asset}-{near_expiry}-{far_expiry}"
     contracts = st.session_state.get(selection_key, [])
     if not contracts:
-        st.info("Select at least two call or put calendars in the option chain to build a four-leg strategy.")
+        st.info("Select a call or put calendar in the option chain to calculate its payoff.")
         return
     st.subheader(f"Strategy · {2 * len(contracts)} legs")
     st.caption("Quantity is in lots and applies to both legs of each calendar pair.")
@@ -456,9 +456,6 @@ def main():
         market_iv = quote(far, "mark_iv") or positive_number(far.get("mark_vol"))
         pairs.append((code == "C", selected_strike, quantity, (buy_ask - sell_bid) * quantity, market_iv))
     st.dataframe(rows, hide_index=True, width="stretch")
-    if len(contracts) < 2:
-        st.info("Select one more calendar to calculate the four-leg strategy.")
-        return
     if len(pairs) != len(contracts):
         st.info("Every pair needs matching contract sizes and an earlier bid and later ask. Refresh quotes or remove an unavailable selection.")
         return

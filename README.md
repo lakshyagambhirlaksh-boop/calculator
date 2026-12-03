@@ -1,6 +1,6 @@
 # Calendar Spread Calculator
 
-Read-only Streamlit dashboard for Delta Exchange India. Browse live option chains, select call or put calendar pairs, and compare combined payoff, breakevens, and estimated max profit and loss. Each pair adds two legs. The combined payoff is available from four legs and excludes fees.
+Read-only Streamlit dashboard for Delta Exchange India. Browse live option chains, select call or put calendar pairs, and compare payoff, breakevens, and estimated max profit and loss. Each pair adds two legs. The payoff combines all selected pairs and excludes fees.
 
 The calculator saves your selected market, expiries, strikes, and quantities locally in `.calendar-strategy.json` and restores them after a refresh or restart.
 
