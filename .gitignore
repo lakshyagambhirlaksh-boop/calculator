@@ -1,4 +1,6 @@
 .env
+.calendar-strategy.json
+.calendar-strategy.*.tmp
 .streamlit/secrets.toml
 __pycache__/
 .venv/

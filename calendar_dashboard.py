@@ -11,10 +11,41 @@ import streamlit as st
 
 from delta_positions import credentials, open_option_positions, position_error_label, positive_price, running_trade
 from delta_quotes import fetch_quotes
+from strategy_state import load_strategy, save_strategy, strategy_key
 
 
 API = "https://api.india.delta.exchange"
 IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def restore_strategy():
+    if "_saved_strategy" not in st.session_state:
+        try:
+            st.session_state["_saved_strategy"] = load_strategy()
+        except (OSError, ValueError, TypeError):
+            st.session_state["_saved_strategy"] = {}
+            st.session_state["_strategy_warning"] = "Could not restore the saved strategy."
+    for key, value in st.session_state["_saved_strategy"].items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+def persist_strategy():
+    previous = st.session_state["_saved_strategy"]
+    settings = {**previous, **{key: value for key, value in st.session_state.items() if strategy_key(key)}}
+    if settings == previous:
+        return
+    try:
+        save_strategy(settings)
+    except OSError:
+        st.warning("Could not save the strategy locally. Your current selections are still active in this tab.")
+    else:
+        st.session_state["_saved_strategy"] = settings
+
+
+def keep_valid_choice(key, choices, default):
+    if st.session_state.get(key) not in choices:
+        st.session_state[key] = default
 
 
 def finite_number(value):
@@ -320,6 +351,8 @@ def show_positions(markets):
 def main():
     st.set_page_config(page_title="Calendar Spread Calculator", layout="wide")
     st.title("Calendar Spread Calculator")
+    if warning := st.session_state.pop("_strategy_warning", None):
+        st.warning(warning)
     st.caption("Delta Exchange India market data · Sell the earlier option and buy the later option at the same strike.")
 
     market, side, refresh = st.columns([2, 2, 1], vertical_alignment="bottom")
@@ -337,15 +370,19 @@ def main():
         st.info("Delta returned no listed options.")
         return
     assets = sorted(markets)
-    asset = market.selectbox("Underlying", assets, index=assets.index("ETH") if "ETH" in markets else 0)
+    keep_valid_choice("underlying", assets, "ETH" if "ETH" in markets else assets[0])
+    asset = market.selectbox("Underlying", assets, key="underlying")
     option_types = markets[asset]
+    option_key = f"spread-type-{asset}"
+    keep_valid_choice(option_key, option_types, min(option_types))
     option_type = side.radio("Option type", sorted(option_types), horizontal=True,
-                             format_func={"C": "Call", "P": "Put"}.__getitem__, key=f"spread-type-{asset}")
+                             format_func={"C": "Call", "P": "Put"}.__getitem__, key=option_key)
     chains = option_types[option_type]
     expiries = sorted({expiry for chain in option_types.values() for expiry in chain})
-    expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, default=expiries[0], required=True,
-                      format_func=lambda date: date.strftime("%d %b %y"), key=f"chain-expiry-{asset}",
-                      wrap=True)
+    expiry_key = f"chain-expiry-{asset}"
+    keep_valid_choice(expiry_key, expiries, expiries[0])
+    expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, required=True,
+                      format_func=lambda date: date.strftime("%d %b %y"), key=expiry_key, wrap=True)
     if len(expiries) < 2:
         show_option_chain(option_types, asset, expiry, None, None, option_type)
         st.info("Delta lists one expiry for this asset. A calendar spread needs two.")
@@ -353,9 +390,12 @@ def main():
 
     st.subheader("Spread legs")
     earlier, later = st.columns(2)
-    near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str)
-    far_expiry = later.selectbox("Later expiry · Buy", [expiry for expiry in expiries if expiry > near_expiry],
-                                 format_func=str)
+    near_key, far_key = f"spread-near-{asset}", f"spread-far-{asset}"
+    keep_valid_choice(near_key, expiries[:-1], expiries[0])
+    near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str, key=near_key)
+    later_expiries = [date for date in expiries if date > near_expiry]
+    keep_valid_choice(far_key, later_expiries, later_expiries[0])
+    far_expiry = later.selectbox("Later expiry · Buy", later_expiries, format_func=str, key=far_key)
     near_chain, far_chain = chains.get(near_expiry, {}), chains.get(far_expiry, {})
     strikes = sorted(near_chain.keys() & far_chain.keys())
     if not strikes:
@@ -387,8 +427,7 @@ def main():
     for code, selected_strike in contracts:
         option_label = "Call" if code == "C" else "Put"
         lots = st.number_input(f"{option_label} {amount(selected_strike)} quantity (lots per leg)",
-                               min_value=1, value=1, step=1,
-                               key=f"{selection_key}-{code}-{selected_strike}-lots")
+                               min_value=1, step=1, key=f"{selection_key}-{code}-{selected_strike}-lots")
         chain = option_types.get(code, {})
         near = chain.get(near_expiry, {}).get(selected_strike, {})
         far = chain.get(far_expiry, {}).get(selected_strike, {})
@@ -451,4 +490,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    restore_strategy()
+    try:
+        main()
+    finally:
+        persist_strategy()
