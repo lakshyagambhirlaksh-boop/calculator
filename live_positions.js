@@ -12,11 +12,14 @@ function update(node, value) {
 
 export default function ({ parentElement, data }) {
     const view = parentElement.querySelector(".live-positions");
+    view.stopPositionRefresh?.();
     const table = view.querySelector("table");
+    const body = table.tBodies[0];
+    body.replaceChildren();
     const total = view.querySelector(".position-total");
     const status = view.querySelector(".position-status");
     const positions = data.positions.map(position => {
-        const row = table.tBodies[0].insertRow();
+        const row = body.insertRow();
         const short = position.size < 0;
         for (const value of [position.symbol, short ? "Short" : "Long", format.format(Math.abs(position.size)),
                              position.entry ?? "—", "", ""]) {
@@ -79,11 +82,14 @@ export default function ({ parentElement, data }) {
             if (active) timer = setTimeout(refresh, Math.max(0, 1000 - (performance.now() - started)));
         }
     }
-    refresh();
-    return () => {
+    function stop() {
         active = false;
         clearTimeout(timer);
         controller?.abort();
-        table.tBodies[0].replaceChildren();
-    };
+        for (const { row } of positions) row.remove();
+        if (view.stopPositionRefresh === stop) delete view.stopPositionRefresh;
+    }
+    view.stopPositionRefresh = stop;
+    refresh();
+    return stop;
 }
