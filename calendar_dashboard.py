@@ -369,6 +369,8 @@ def show_positions(markets, positions, detail):
         ticker = tickers.get(position["symbol"], {})
         trade = running_trade(position, ticker)
         short = trade["size"] < 0
+        exit_price = quote(ticker, "best_ask" if short else "best_bid")
+        exit_label = "Best ask" if short else "Best bid"
         exit_pnl = trade.get("runningPnl")
         currency = trade.get("quoteCurrency")
         totals.setdefault(currency, []).append(Decimal(exit_pnl) if exit_pnl is not None else None)
@@ -377,7 +379,7 @@ def show_positions(markets, positions, detail):
             "Side": "Short" if short else "Long",
             "Lots": abs(trade["size"]),
             "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
-            "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
+            "Best exit quote": f"{exit_label} {amount(exit_price)}" if exit_price is not None else f"{exit_label} unavailable",
             "Running P&L before fees": exit_pnl if exit_pnl is not None else "—",
         })
     section.dataframe(rows, hide_index=True, width="stretch")
