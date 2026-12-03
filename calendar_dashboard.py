@@ -334,10 +334,9 @@ def connection_sidebar(market_connected):
             st.success("Market data connected")
         else:
             st.error("Market data unavailable")
-        refresh = st.button("Refresh positions")
         now = monotonic()
         cached = st.session_state.get("_positions_snapshot")
-        if refresh or cached is None or now - cached[0] >= 10:
+        if cached is None or now - cached[0] >= 10:
             cached = now, position_snapshot()
             st.session_state["_positions_snapshot"] = cached
         positions, status, detail = cached[1]
@@ -350,12 +349,15 @@ def connection_sidebar(market_connected):
 
 
 def show_positions(markets, positions, detail):
-    st.subheader("Open option positions")
+    section = st.container(border=True)
+    heading, actions = section.columns([4, 1], vertical_alignment="center")
+    heading.subheader("Open option positions")
+    actions.button("Refresh positions", on_click=st.session_state.pop, args=("_positions_snapshot", None))
     if positions is None:
-        st.info(detail)
+        section.info(detail)
         return
     if not positions:
-        st.info("No open option positions.")
+        section.info("No open option positions.")
         return
     tickers = {ticker["symbol"]: ticker for types in markets.values()
                for chains in types.values() for strikes in chains.values() for ticker in strikes.values()}
@@ -381,9 +383,9 @@ def show_positions(markets, positions, detail):
             "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
             "P&L currency": trade["quoteCurrency"] or "Quote currency",
         })
-    st.dataframe(rows, hide_index=True, width="stretch")
-    st.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
-               "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
+    section.dataframe(rows, hide_index=True, width="stretch")
+    section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
+                    "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
 def main():
     st.set_page_config(page_title="Calendar Spread Calculator", layout="wide", initial_sidebar_state="expanded")
@@ -404,9 +406,9 @@ def main():
         return
     st.caption(f"Quotes fetched at {fetched_at.astimezone(IST):%H:%M:%S} IST")
     positions, detail = connection_sidebar(True)
-    show_positions(markets, positions, detail)
     if not markets:
         st.info("Delta returned no listed options.")
+        show_positions(markets, positions, detail)
         return
     assets = sorted(markets)
     keep_valid_choice("underlying", assets, "ETH" if "ETH" in markets else assets[0])
@@ -425,6 +427,7 @@ def main():
     if len(expiries) < 2:
         show_option_chain(option_types, asset, expiry, None, None, option_type)
         st.info("Delta lists one expiry for this asset. A calendar spread needs two.")
+        show_positions(markets, positions, detail)
         return
 
     st.subheader("Spread legs")
@@ -440,6 +443,7 @@ def main():
     if not strikes:
         show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
         st.info("These expiries have no common strikes. Select a different expiry pair.")
+        show_positions(markets, positions, detail)
         return
 
     spot = next((price for ticker in near_chain.values()
@@ -453,6 +457,7 @@ def main():
     spot_column.metric(f"{asset} spot", amount(spot))
 
     show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
+    show_positions(markets, positions, detail)
 
     selection_key = f"spread-selections-{asset}-{near_expiry}-{far_expiry}"
     contracts = st.session_state.get(selection_key, [])
