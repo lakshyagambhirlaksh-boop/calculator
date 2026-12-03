@@ -459,7 +459,7 @@ daily_comparison = st.components.v2.component(
     js=Path(__file__).with_name("daily_comparison.js").read_text(encoding="utf-8"),
     css="""
     .daily-quotes p { color: var(--st-text-color); opacity: .7; font-size: .875rem; margin: 0 0 .5rem; }
-    .daily-quotes .futures-prices { font-size: 1.25rem; font-weight: 600; opacity: 1; }
+    .daily-quotes .futures-prices { font-size: 24px; font-weight: 600; opacity: 1; }
     .daily-quotes p:empty { display: none; }
     .daily-quotes [hidden] { display: none; }
     .asset-grid, .side-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
