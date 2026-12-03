@@ -133,9 +133,10 @@ def show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, sele
     if spot is not None and listed_strikes:
         atm_index = min(range(len(listed_strikes)), key=lambda i: abs(listed_strikes[i] - spot))
         atm_strike = listed_strikes[atm_index]
-        st.caption(f"{asset} spot {amount(spot)} · ATM strike {amount(atm_strike)}")
         if not st.toggle("Show all strikes", key=f"chain-all-strikes-{asset}"):
             listed_strikes = listed_strikes[max(0, atm_index - 4):atm_index + 5]
+    live_spot(data={"api": API, "asset": asset, "initial": spot, "atm": atm_strike, "compact": True},
+              key="chain-live-spot")
     eligible = {
         side: chain.get(near_expiry, {}).keys() & chain.get(far_expiry, {}).keys()
         for side, chain in (("C", calls), ("P", puts))
@@ -445,6 +446,21 @@ def show_open_positions_payoff(markets, positions):
     pairs = [pair for pair, _, _ in matched]
     show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
 
+live_spot = st.components.v2.component(
+    "live_spot_price",
+    html='<div class="spot-quote"><span class="spot-label"></span> <span class="spot-value"></span>'
+         ' <span class="spot-note"></span></div>',
+    js=Path(__file__).with_name("live_spot.js").read_text(encoding="utf-8"),
+    css="""
+    .spot-label, .spot-note, .spot-quote.compact { font-size: .875rem; color: var(--st-text-color); }
+    .spot-value { display: block; font-size: 2rem; font-variant-numeric: tabular-nums; }
+    .spot-quote.compact .spot-value { display: inline; font-size: inherit; }
+    .spot-note { opacity: .7; }
+    .spot-note:not(:empty)::before { content: " · "; }
+    """,
+)
+
+
 live_positions = st.components.v2.component(
     "live_open_positions",
     html="""
@@ -579,7 +595,9 @@ def show_calculator(markets, market, side):
     if st.session_state.get(strike_key) not in strikes:
         st.session_state[strike_key] = default_strike
     strike = strike_column.selectbox("Strike", strikes, format_func=amount, key=strike_key)
-    spot_column.metric(f"{asset} spot", amount(spot))
+    with spot_column:
+        live_spot(data={"api": API, "asset": asset, "initial": spot, "atm": None, "compact": False},
+                  key="spread-live-spot")
 
     show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
 
