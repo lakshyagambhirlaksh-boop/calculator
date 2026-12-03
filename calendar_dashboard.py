@@ -69,7 +69,7 @@ def positive_number(value):
     return number if number is not None and number > 0 else None
 
 
-@st.cache_data(ttl=10, show_spinner=False)
+@st.cache_data(ttl=1, show_spinner=False)
 def option_chains():
     markets = {}
     for ticker in fetch_quotes(API):
@@ -387,7 +387,7 @@ def show_positions(markets, positions, detail):
     section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
                     "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
 
-@st.cache_data(ttl=5, show_spinner=False)
+@st.cache_data(ttl=1, show_spinner=False)
 def daily_futures_prices():
     symbols = {"BTCUSD": "BTC", "ETHUSD": "ETH"}
     return {
@@ -397,7 +397,6 @@ def daily_futures_prices():
     }
 
 
-@st.fragment(run_every=5)
 def show_daily_futures_prices():
     try:
         prices = daily_futures_prices()
@@ -410,9 +409,15 @@ def show_daily_futures_prices():
     st.caption(" · ".join(labels))
 
 
-def show_daily_comparison(markets):
+@st.fragment(run_every=1)
+def show_daily_comparison():
     st.subheader("Daily expiry comparison")
     show_daily_futures_prices()
+    try:
+        markets, _ = option_chains()
+    except (OSError, ValueError):
+        st.info("Daily Delta quotes are temporarily unavailable.")
+        return
     today = datetime.now(IST).date()
     assets = ("ETH", "BTC")
     expiries = {day for asset in assets for chain in markets.get(asset, {}).values()
@@ -471,6 +476,7 @@ def main():
     except (OSError, ValueError):
         st.error("Delta market data is unavailable. Try refreshing quotes.")
         positions, detail = connection_sidebar(False)
+        show_daily_comparison()
         show_positions({}, positions, detail)
         return
     st.caption(f"Quotes fetched at {fetched_at.astimezone(IST):%H:%M:%S} IST")
@@ -479,7 +485,7 @@ def main():
         st.info("Delta returned no listed options.")
     else:
         show_calculator(markets, market, side)
-        show_daily_comparison(markets)
+    show_daily_comparison()
     show_positions(markets, positions, detail)
 
 
