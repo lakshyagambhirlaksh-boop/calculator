@@ -1,0 +1,454 @@
+"""Standalone Delta India calendar spread calculator."""
+
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
+from math import erf, isfinite, log, sqrt
+from urllib.error import HTTPError
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from delta_positions import credentials, open_option_positions, position_error_label, positive_price, running_trade
+from delta_quotes import fetch_quotes
+
+
+API = "https://api.india.delta.exchange"
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def finite_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
+
+
+def positive_number(value):
+    number = finite_number(value)
+    return number if number is not None and number > 0 else None
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def option_chains():
+    markets = {}
+    for ticker in fetch_quotes(API):
+        parts = (ticker.get("symbol") or "").split("-")
+        if len(parts) != 4 or parts[0] not in {"C", "P"} or ticker.get("product_trading_status") != "operational":
+            continue
+        option_type, asset, _, expiry_code = parts
+        strike = positive_number(ticker.get("strike_price"))
+        try:
+            expiry = datetime.strptime(expiry_code, "%d%m%y").date()
+        except ValueError:
+            continue
+        if strike is not None:
+            markets.setdefault(asset, {}).setdefault(option_type, {}).setdefault(expiry, {})[strike] = ticker
+    return markets, datetime.now(timezone.utc)
+
+
+def quote(ticker, field):
+    return positive_number((ticker.get("quotes") or {}).get(field))
+
+
+def intrinsic(spot, strike, is_call):
+    return max(spot - strike if is_call else strike - spot, 0)
+
+
+def model_price(spot, strike, years, volatility, is_call):
+    """Price a European option assuming zero carry and zero interest."""
+    if spot == 0 or volatility == 0 or years == 0:
+        return intrinsic(spot, strike, is_call)
+    standard_deviation = volatility * sqrt(years)
+    d1 = log(spot / strike) / standard_deviation + standard_deviation / 2
+    d2 = d1 - standard_deviation
+
+    def cdf(value):
+        return (1 + erf(value / sqrt(2))) / 2
+
+    if is_call:
+        return max(spot * cdf(d1) - strike * cdf(d2), 0)
+    return max(strike * cdf(-d2) - spot * cdf(-d1), 0)
+
+
+def amount(value):
+    return "—" if value is None else f"{value:,.8f}".rstrip("0").rstrip(".")
+
+
+def show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, selected_type):
+    st.subheader(f"Option chain · {expiry:%d %b %Y}")
+    selection_key = f"spread-selections-{asset}-{near_expiry}-{far_expiry}"
+    saved = st.session_state.get(selection_key, [])
+    if st.session_state.pop(f"chain-unavailable-{asset}", False):
+        st.info("Choose a call or put listed at the same strike in both spread expiries.")
+    st.caption("Click circles to add or remove calendars from the combined strategy.")
+    calls = option_types.get("C", {})
+    puts = option_types.get("P", {})
+    expiry_calls, expiry_puts = calls.get(expiry, {}), puts.get(expiry, {})
+    listed_strikes = sorted(expiry_calls.keys() | expiry_puts.keys())
+    spot = next((price for chain in (expiry_calls, expiry_puts) for ticker in chain.values()
+                 if (price := positive_number(ticker.get("spot_price"))) is not None), None)
+    atm_strike = None
+    if spot is not None and listed_strikes:
+        atm_index = min(range(len(listed_strikes)), key=lambda i: abs(listed_strikes[i] - spot))
+        atm_strike = listed_strikes[atm_index]
+        st.caption(f"{asset} spot {amount(spot)} · ATM strike {amount(atm_strike)}")
+        if not st.toggle("Show all strikes", key=f"chain-all-strikes-{asset}"):
+            listed_strikes = listed_strikes[max(0, atm_index - 4):atm_index + 5]
+    eligible = {
+        side: chain.get(near_expiry, {}).keys() & chain.get(far_expiry, {}).keys()
+        for side, chain in (("C", calls), ("P", puts))
+    }
+    selected_strike = st.session_state.get(f"strike-{asset}-{selected_type}-{near_expiry}-{far_expiry}")
+    rows = []
+    for strike in listed_strikes:
+        row = {"Strike": strike}
+        for code, side, chain in (("C", "Call", expiry_calls), ("P", "Put", expiry_puts)):
+            ticker = chain.get(strike, {})
+            greeks = ticker.get("greeks") or {}
+            selected = (code, strike) in saved
+            row.update({
+                f"{side} delta": finite_number(greeks.get("delta")),
+                f"{side} theta": finite_number(greeks.get("theta")),
+                f"{side} ask": quote(ticker, "best_ask"),
+                f"{side} bid": quote(ticker, "best_bid"),
+                f"Select {side.lower()}": ("●" if selected else "○") if ticker and strike in eligible[code] else "",
+            })
+        rows.append(row)
+    order = ["Call theta", "Call delta", "Call bid", "Call ask", "Select call", "Strike", "Select put",
+             "Put bid", "Put ask", "Put delta", "Put theta"]
+    frame = pd.DataFrame(rows, columns=order)
+    table_key = f"chain-{asset}-{near_expiry}-{far_expiry}-{expiry}-{hash(tuple(listed_strikes))}"
+
+    def select_contract():
+        cells = st.session_state[table_key]["selection"]["cells"]
+        if not cells:
+            return
+        row, column = cells[0]
+        code = {"Select call": "C", "Select put": "P"}.get(column)
+        if code is None:
+            return
+        strike = rows[row]["Strike"]
+        if not rows[row][column]:
+            st.session_state[f"chain-unavailable-{asset}"] = True
+            return
+        contract = (code, strike)
+        selections = st.session_state.get(selection_key, []).copy()
+        if contract in selections:
+            selections.remove(contract)
+        else:
+            selections.append(contract)
+        st.session_state[selection_key] = selections
+        st.session_state[table_key] = {"selection": {"rows": [], "columns": [], "cells": []}}
+        if selections:
+            focus = contract if contract in selections else selections[-1]
+            set_focus(focus)
+
+    def set_focus(contract):
+        code, strike = contract
+        st.session_state[f"spread-type-{asset}"] = code
+        st.session_state[f"strike-{asset}-{code}-{near_expiry}-{far_expiry}"] = strike
+
+    styled = (
+        frame.style
+        .set_properties(subset=["Call bid", "Put bid"], color="#00806e")
+        .set_properties(subset=["Call ask", "Put ask"], color="#b84b54")
+        .set_properties(subset=["Select call", "Select put"], color="#3568b0", **{"font-weight": "bold"})
+        .apply(lambda row: ["background-color: rgba(13, 148, 136, 0.22); font-weight: bold"] * len(row)
+               if row["Strike"] == atm_strike else [""] * len(row), axis=1)
+        .apply(lambda column: [
+            "background-color: rgba(59, 130, 246, 0.18); font-weight: bold"
+            if value == selected_strike and value != atm_strike else ""
+            for value in column
+        ], subset=["Strike"])
+    )
+    config = {
+        name: st.column_config.NumberColumn(
+            name, format="%.4f" if name.endswith(("delta", "theta")) else "localized"
+        )
+        for name in order if not name.startswith("Select ")
+    }
+    for label in ("Select call", "Select put"):
+        config[label] = st.column_config.TextColumn(label, width=96, alignment="center",
+                                                    help="Click a circle to select this side and strike.")
+    st.dataframe(styled, hide_index=True, width="stretch", row_height=30, column_config=config,
+                 key=table_key, on_select=select_contract, selection_mode="single-cell")
+
+
+def breakeven_prices(pnl, strikes):
+    if pnl(0) >= 0 or max(map(pnl, strikes)) < 0:
+        return []
+
+    def bisect(left, right):
+        left_is_loss = pnl(left) < 0
+        for _ in range(55):
+            middle = (left + right) / 2
+            if (pnl(middle) < 0) == left_is_loss:
+                left = middle
+            else:
+                right = middle
+        return (left + right) / 2
+
+    # Between strikes the payoff is convex. Include each interval's minimum
+    # so separate profit zones can have their own breakeven crossings.
+    points = [0, *strikes]
+    for left, right in zip(strikes, strikes[1:]):
+        for _ in range(48):
+            third = (right - left) / 3
+            if pnl(left + third) < pnl(right - third):
+                right -= third
+            else:
+                left += third
+        points.append((left + right) / 2)
+    upper = strikes[-1] * 2
+    for _ in range(24):
+        if pnl(upper) < 0:
+            points.append(upper)
+            break
+        upper *= 2
+    points.sort()
+    roots = {point for point in points if pnl(point) == 0}
+    roots.update(bisect(left, right) for left, right in zip(points, points[1:])
+                 if pnl(left) * pnl(right) < 0)
+    return sorted(roots)
+
+
+def show_payoff_chart(pnl, asset, strikes, spot, scenario_spot, roots):
+    reference_prices = [*strikes, scenario_spot, *roots]
+    if spot is not None:
+        reference_prices.append(spot)
+    lower = min(reference_prices) * 0.85
+    upper = max(reference_prices) * 1.15
+    prices = sorted({lower + (upper - lower) * index / 240 for index in range(241)} | set(reference_prices))
+    points = []
+    for price in prices:
+        value = pnl(price)
+        points.append({"price": price, "pnl": value, "profit": max(value, 0), "loss": min(value, 0)})
+    x = alt.X("price:Q", title=f"{asset} settlement price", scale=alt.Scale(zero=False), axis=alt.Axis(format="~s"))
+    pnl_label = "Net P&L in quote currency"
+    y = alt.Y("pnl:Q", title=pnl_label)
+    curve = alt.Chart(alt.Data(values=points)).encode(x=x)
+    areas = [
+        curve.mark_area(color=color, opacity=0.22).encode(y=alt.Y(f"{field}:Q", title=pnl_label))
+        for field, color in (("profit", "#0d9488"), ("loss", "#e06c65"))
+    ]
+    line = curve.mark_line(color="#6574d8", strokeWidth=2.5).encode(y=y)
+    zero = alt.Chart(alt.Data(values=[{"pnl": 0}])).mark_rule(color="#87929e").encode(y=y)
+    markers = [{"price": strike, "level": "Strike"} for strike in strikes]
+    markers.extend({"price": root, "level": "Breakeven"} for root in roots)
+    if spot is not None:
+        markers.append({"price": spot, "level": "Current spot"})
+    guides = alt.Chart(alt.Data(values=markers)).mark_rule(strokeDash=[4, 4]).encode(
+        x=x, color=alt.Color("level:N", title=None, scale=alt.Scale(
+            domain=["Current spot", "Strike", "Breakeven"], range=["#287daa", "#8665b3", "#aa7335"])),
+        tooltip=[alt.Tooltip("level:N", title="Price level"), alt.Tooltip("price:Q", title="Price", format=",.4f")],
+    )
+    hover = alt.selection_point(fields=["price"], nearest=True, on="pointerover", clear="pointerout", empty=False)
+    cursor = curve.mark_rule(color="#87929e", opacity=0.7).encode(
+        tooltip=[alt.Tooltip("price:Q", title="Settlement price", format=",.4f"),
+                 alt.Tooltip("pnl:Q", title="Net P&L", format="+,.6f")],
+    ).transform_filter(hover)
+    hover_targets = curve.mark_point(opacity=0).add_params(hover)
+    st.altair_chart(alt.layer(*areas, zero, line, guides, cursor, hover_targets).properties(height=350),
+                    width="stretch")
+
+    with st.expander("Payoff table"):
+        levels = [("Scenario", scenario_spot), *(("Strike", strike) for strike in strikes)]
+        if spot is not None:
+            levels.insert(0, ("Current spot", spot))
+        levels.extend((f"Breakeven {index}", root) for index, root in enumerate(roots, 1))
+        levels.extend((("Chart low", lower), ("Chart high", upper)))
+        st.dataframe([{"Price level": label, "Settlement price": amount(price), "Estimated net P&L": amount(pnl(price))}
+                      for label, price in sorted(levels, key=lambda level: level[1])], hide_index=True, width="stretch")
+
+
+@st.fragment
+def show_positions(markets):
+    with st.expander("Open option positions"):
+        if not st.toggle("Show my Delta India positions"):
+            return
+        st.button("Refresh positions")
+        try:
+            auth = credentials()
+        except (OSError, ValueError):
+            st.info("Set DELTA_API_KEY and DELTA_API_SECRET in the local .env file to view positions.")
+            return
+        try:
+            positions = open_option_positions(auth)
+        except HTTPError as error:
+            if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
+                st.warning("Delta rejected this server’s public IP. Add it to the API key’s IP whitelist in Delta India, then refresh positions.")
+            else:
+                st.warning(f"Delta could not load positions (HTTP {error.code}). Check the API key’s account access.")
+            return
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            st.warning("Could not load positions from Delta India. Check the API credentials and access settings.")
+            return
+        if not positions:
+            st.info("No open option positions.")
+            return
+        tickers = {ticker["symbol"]: ticker for types in markets.values()
+                   for chains in types.values() for strikes in chains.values() for ticker in strikes.values()}
+        rows = []
+        for position in positions:
+            ticker = tickers.get(position["symbol"], {})
+            trade = running_trade(position, ticker)
+            short = trade["size"] < 0
+            exit_pnl = trade.get("runningPnl")
+            mark = positive_price(ticker.get("mark_price"))
+            entry_price = positive_price(position["entry"])
+            multiplier = positive_price(ticker.get("contract_value")) or positive_price(position.get("contractValue"))
+            mark_pnl = ((mark - entry_price) * trade["size"] * multiplier
+                        if mark is not None and entry_price is not None and multiplier is not None else None)
+            rows.append({
+                "Contract": trade["symbol"],
+                "Side": "Short" if short else "Long",
+                "Lots": abs(trade["size"]),
+                "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
+                "Delta mark price": amount(mark),
+                "Mark P&L before fees": amount(mark_pnl),
+                "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
+                "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
+                "P&L currency": trade["quoteCurrency"] or "Quote currency",
+            })
+        st.dataframe(rows, hide_index=True, width="stretch")
+        st.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
+                   "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
+
+
+def main():
+    st.set_page_config(page_title="Calendar Spread Calculator", layout="wide")
+    st.title("Calendar Spread Calculator")
+    st.caption("Delta Exchange India market data · Sell the earlier option and buy the later option at the same strike.")
+
+    market, side, refresh = st.columns([2, 2, 1], vertical_alignment="bottom")
+    if refresh.button("Refresh quotes"):
+        option_chains.clear()
+    try:
+        markets, fetched_at = option_chains()
+    except (OSError, ValueError):
+        st.error("Delta market data is unavailable. Try refreshing quotes.")
+        show_positions({})
+        return
+    st.caption(f"Quotes fetched at {fetched_at.astimezone(IST):%H:%M:%S} IST")
+    show_positions(markets)
+    if not markets:
+        st.info("Delta returned no listed options.")
+        return
+    assets = sorted(markets)
+    asset = market.selectbox("Underlying", assets, index=assets.index("ETH") if "ETH" in markets else 0)
+    option_types = markets[asset]
+    option_type = side.radio("Option type", sorted(option_types), horizontal=True,
+                             format_func={"C": "Call", "P": "Put"}.__getitem__, key=f"spread-type-{asset}")
+    chains = option_types[option_type]
+    expiries = sorted({expiry for chain in option_types.values() for expiry in chain})
+    expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, default=expiries[0], required=True,
+                      format_func=lambda date: date.strftime("%d %b %y"), key=f"chain-expiry-{asset}",
+                      wrap=True)
+    if len(expiries) < 2:
+        show_option_chain(option_types, asset, expiry, None, None, option_type)
+        st.info("Delta lists one expiry for this asset. A calendar spread needs two.")
+        return
+
+    st.subheader("Spread legs")
+    earlier, later = st.columns(2)
+    near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str)
+    far_expiry = later.selectbox("Later expiry · Buy", [expiry for expiry in expiries if expiry > near_expiry],
+                                 format_func=str)
+    near_chain, far_chain = chains.get(near_expiry, {}), chains.get(far_expiry, {})
+    strikes = sorted(near_chain.keys() & far_chain.keys())
+    if not strikes:
+        show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
+        st.info("These expiries have no common strikes. Select a different expiry pair.")
+        return
+
+    spot = next((price for ticker in near_chain.values()
+                 if (price := positive_number(ticker.get("spot_price"))) is not None), None)
+    default_strike = min(strikes, key=lambda strike: abs(strike - spot)) if spot is not None else strikes[0]
+    strike_column, spot_column = st.columns(2)
+    strike_key = f"strike-{asset}-{option_type}-{near_expiry}-{far_expiry}"
+    if st.session_state.get(strike_key) not in strikes:
+        st.session_state[strike_key] = default_strike
+    strike = strike_column.selectbox("Strike", strikes, format_func=amount, key=strike_key)
+    spot_column.metric(f"{asset} spot", amount(spot))
+
+    show_option_chain(option_types, asset, expiry, near_expiry, far_expiry, option_type)
+
+    selection_key = f"spread-selections-{asset}-{near_expiry}-{far_expiry}"
+    contracts = st.session_state.get(selection_key, [])
+    if not contracts:
+        st.info("Select at least two call or put calendars in the option chain to build a four-leg strategy.")
+        return
+    st.subheader(f"Strategy · {2 * len(contracts)} legs")
+    st.caption("Quantity is in lots and applies to both legs of each calendar pair.")
+    pairs = []
+    rows = []
+    for code, selected_strike in contracts:
+        option_label = "Call" if code == "C" else "Put"
+        lots = st.number_input(f"{option_label} {amount(selected_strike)} quantity (lots per leg)",
+                               min_value=1, value=1, step=1,
+                               key=f"{selection_key}-{code}-{selected_strike}-lots")
+        chain = option_types.get(code, {})
+        near = chain.get(near_expiry, {}).get(selected_strike, {})
+        far = chain.get(far_expiry, {}).get(selected_strike, {})
+        sell_bid, buy_ask = quote(near, "best_bid"), quote(far, "best_ask")
+        rows.extend([
+            {"Side": side_name, "Contract": ticker.get("symbol", "Unavailable"), "Lots": lots,
+             "Entry quote": amount(premium)}
+            for side_name, ticker, premium in (("Sell earlier", near, sell_bid), ("Buy later", far, buy_ask))
+        ])
+        multiplier = positive_number(near.get("contract_value"))
+        if (sell_bid is None or buy_ask is None or multiplier is None
+                or multiplier != positive_number(far.get("contract_value"))):
+            continue
+        quantity = lots * multiplier
+        market_iv = quote(far, "mark_iv") or positive_number(far.get("mark_vol"))
+        pairs.append((code == "C", selected_strike, quantity, (buy_ask - sell_bid) * quantity, market_iv))
+    st.dataframe(rows, hide_index=True, width="stretch")
+    if len(contracts) < 2:
+        st.info("Select one more calendar to calculate the four-leg strategy.")
+        return
+    if len(pairs) != len(contracts):
+        st.info("Every pair needs matching contract sizes and an earlier bid and later ask. Refresh quotes or remove an unavailable selection.")
+        return
+
+    debit = sum(pair[3] for pair in pairs)
+    st.metric("Entry debit before fees" if debit >= 0 else "Entry credit before fees", amount(abs(debit)))
+
+    st.subheader("Combined payoff at the earlier expiry")
+    scenario_spot = spot if spot is not None else strike
+    if any(pair[4] is None for pair in pairs):
+        st.info("Delta mark IV is unavailable for a later option. Refresh quotes or remove that pair to see the payoff.")
+        return
+
+    years = (far_expiry - near_expiry).days / 365
+
+    def pnl(settlement_price):
+        time_value = sum(
+            (model_price(settlement_price, price, years, volatility_value, call)
+             - intrinsic(settlement_price, price, call)) * quantity
+            for call, price, quantity, _, volatility_value in pairs
+        )
+        return time_value - debit
+
+    strategy_strikes = sorted({pair[1] for pair in pairs})
+    best_strike = max(strategy_strikes, key=pnl)
+    best_pnl = pnl(best_strike)
+    worst_pnl = pnl(0)
+    best, worst, scenario = st.columns(3)
+    best.metric("Estimated max profit", amount(max(best_pnl, 0)))
+    best.caption(f"Best-case P&L {amount(best_pnl)} at settlement {amount(best_strike)}")
+    worst.metric("Estimated max loss", amount(max(-worst_pnl, 0)))
+    worst.caption(f"Worst-case P&L {amount(worst_pnl)} when remaining time value is zero")
+    scenario.metric("Estimated P&L at current spot" if spot is not None else "Estimated P&L at selected strike",
+                    amount(pnl(scenario_spot)))
+    roots = breakeven_prices(pnl, strategy_strikes)
+    st.caption("Breakeven prices · " + (" / ".join(map(amount, roots)) if roots else "No breakeven crossings"))
+    show_payoff_chart(pnl, asset, strategy_strikes, spot, scenario_spot, roots)
+    st.caption("Payoff estimates exclude fees. Earlier options settle at intrinsic value. Later options use "
+               "Black–Scholes with Delta mark IV, zero interest, and zero carry.")
+
+
+if __name__ == "__main__":
+    main()
