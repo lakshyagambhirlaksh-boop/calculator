@@ -1,6 +1,7 @@
 """Standalone Delta India calendar spread calculator."""
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
@@ -12,7 +13,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from delta_positions import credentials, open_option_positions, position_error_label, positive_price, running_trade
+from delta_positions import credentials, open_option_positions, position_error_label, running_trade
 from delta_quotes import fetch_quotes, fetch_tickers
 from strategy_state import load_strategy, save_strategy, strategy_key
 
@@ -369,22 +370,15 @@ def show_positions(markets, positions, detail):
         trade = running_trade(position, ticker)
         short = trade["size"] < 0
         exit_pnl = trade.get("runningPnl")
-        mark = positive_price(ticker.get("mark_price"))
-        entry_price = positive_price(position["entry"])
-        multiplier = positive_price(ticker.get("contract_value")) or positive_price(position.get("contractValue"))
-        mark_pnl = ((mark - entry_price) * trade["size"] * multiplier
-                    if mark is not None and entry_price is not None and multiplier is not None else None)
         currency = trade.get("quoteCurrency")
-        totals.setdefault(currency, []).append(mark_pnl)
+        totals.setdefault(currency, []).append(Decimal(exit_pnl) if exit_pnl is not None else None)
         rows.append({
             "Contract": trade["symbol"],
             "Side": "Short" if short else "Long",
             "Lots": abs(trade["size"]),
             "Entry premium": trade["entry"] if trade["entry"] is not None else "—",
-            "Delta mark price": amount(mark),
-            "Mark P&L before fees": amount(mark_pnl),
             "Exit quote": (trade["ask"] if short else trade["bid"]) or "—",
-            "Est. exit P&L before fees": exit_pnl if exit_pnl is not None else "—",
+            "Running P&L before fees": exit_pnl if exit_pnl is not None else "—",
         })
     section.dataframe(rows, hide_index=True, width="stretch")
     formatted_totals = []
@@ -394,9 +388,8 @@ def show_positions(markets, positions, detail):
         formatted_totals.append(amount(total) + suffix)
     section.metric("Total running P&L before fees", " / ".join(formatted_totals))
     if any(value is None for values in totals.values() for value in values):
-        section.caption("A total is unavailable if any position in that currency is missing a mark price.")
-    section.caption("Mark P&L uses Delta’s mark price. Estimated exit P&L uses the best bid for longs and best ask "
-                    "for shorts. Actual fills can differ. Use Refresh quotes to update both figures.")
+        section.caption("A total is unavailable if any position in that currency lacks the data needed to price its exit.")
+    section.caption("Running P&L uses Delta’s best bid for longs and best ask for shorts. Actual fills can differ.")
     if show_payoff:
         with section:
             show_open_positions_payoff(markets, positions)
@@ -420,36 +413,42 @@ def show_open_positions_payoff(markets, positions):
                     entry = positive_number(position["entry"])
                     if entry is None or multiplier is None:
                         continue
-                    iv = quote(ticker, "mark_iv") or positive_number(ticker.get("mark_vol"))
-                    by_strike.setdefault(strike, []).append((expiry, position, multiplier, entry, iv))
+                    iv = quote(ticker, "bid_iv")
+                    exit_quote = quote(ticker, "best_ask" if position["size"] < 0 else "best_bid")
+                    by_strike.setdefault(strike, []).append((expiry, position, multiplier, entry, iv, exit_quote))
                     if (spot := positive_number(ticker.get("spot_price"))) is not None:
                         spots.setdefault(asset, spot)
             for strike, legs in by_strike.items():
-                for index, (near, short, short_size, sold, _) in enumerate(legs):
+                for index, (near, short, short_size, sold, _, short_ask) in enumerate(legs):
                     if short["size"] >= 0:
                         continue
-                    for far, long, long_size, bought, iv in legs[index + 1:]:
+                    for far, long, long_size, bought, iv, long_bid in legs[index + 1:]:
                         if long["size"] <= 0 or short_size != long_size or iv is None:
                             continue
                         lots = min(-short["size"], long["size"])
                         quantity = lots * short_size
+                        current_pnl = ((sold - short_ask + long_bid - bought) * quantity
+                                       if short_ask is not None and long_bid is not None else None)
                         groups.setdefault((asset, near, far), []).append(
-                            ((code == "C", strike, quantity, (bought - sold) * quantity, iv), 2 * lots)
+                            ((code == "C", strike, quantity, (bought - sold) * quantity, iv), 2 * lots, current_pnl)
                         )
     if not groups:
         st.info("No open calendar pairs can be priced. A pair needs an earlier short and later long of the same "
-                "strike and option type, with entry prices, matching contract sizes, and Delta mark IV.")
+                "strike and option type, with entry prices, matching contract sizes, and Delta bid IV.")
         return
     asset, near, far = group = st.selectbox(
         "Open calendar expiries", sorted(groups),
         format_func=lambda group: f"{group[0]} · {group[1]:%d %b %Y} / {group[2]:%d %b %Y}",
     )
     matched = groups[group]
-    included_lots = sum(lots for _, lots in matched)
+    included_lots = sum(lots for _, lots, _ in matched)
     open_lots = sum(abs(position["size"]) for position in positions)
     st.caption(f"Uses actual entry prices and {included_lots:,} of {open_lots:,} open lots across the matched legs.")
-    pairs = [pair for pair, _ in matched]
-    show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1])
+    current = [pnl for _, _, pnl in matched]
+    st.metric("Current P&L at bid/ask before fees",
+              amount(sum(current)) if all(value is not None for value in current) else "—")
+    pairs = [pair for pair, _, _ in matched]
+    show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
 
 @st.cache_data(ttl=1, show_spinner=False)
 def daily_futures_prices():
@@ -652,7 +651,7 @@ def show_calculator(markets, market, side):
     show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike)
 
 
-def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike):
+def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike, *, iv_source="Delta mark IV"):
     debit = sum(pair[3] for pair in pairs)
     scenario_spot = spot if spot is not None else strike
     years = (far_expiry - near_expiry).days / 365
@@ -674,13 +673,13 @@ def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike):
     best.caption(f"Best-case P&L {amount(best_pnl)} at settlement {amount(best_strike)}")
     worst.metric("Estimated max loss", amount(max(-worst_pnl, 0)))
     worst.caption(f"Worst-case P&L {amount(worst_pnl)} when remaining time value is zero")
-    scenario.metric("Estimated P&L at current spot" if spot is not None else "Estimated P&L at selected strike",
+    scenario.metric("Estimated expiry P&L at current spot" if spot is not None else "Estimated expiry P&L at selected strike",
                     amount(pnl(scenario_spot)))
     roots = breakeven_prices(pnl, strategy_strikes)
     st.caption("Breakeven prices · " + (" / ".join(map(amount, roots)) if roots else "No breakeven crossings"))
     show_payoff_chart(pnl, asset, strategy_strikes, spot, scenario_spot, roots)
     st.caption("Payoff estimates exclude fees. Earlier options settle at intrinsic value. Later options use "
-               "Black–Scholes with Delta mark IV, zero interest, and zero carry.")
+               f"Black–Scholes with {iv_source}, zero interest, and zero carry.")
 
 
 if __name__ == "__main__":
