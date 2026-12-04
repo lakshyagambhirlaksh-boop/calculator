@@ -5,6 +5,7 @@ const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
 const dateLabel = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
 const indiaDate = new Intl.DateTimeFormat("en-CA", {
     year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Kolkata",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
 function positive(value) {
@@ -12,13 +13,17 @@ function positive(value) {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function snapshot(tickers) {
-    const parts = Object.fromEntries(indiaDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+function firstEligibleDay(now) {
+    const parts = Object.fromEntries(indiaDate.formatToParts(now).map(({ type, value }) => [type, value]));
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+    const afterRollover = Number(parts.hour) * 60 + Number(parts.minute) >= 17 * 60 + 31;
+    return today + (afterRollover ? dayMs : 0);
+}
+
+function snapshot(tickers, firstDay) {
     const chains = Object.fromEntries(assets.map(asset => [asset, new Map()]));
     const futures = {};
     const spots = {};
-    const dates = new Set();
     for (const ticker of tickers) {
         const futureAsset = assets.find(asset => ticker.symbol === asset + "USD");
         if (futureAsset) {
@@ -32,14 +37,13 @@ function snapshot(tickers) {
         if (!match || strike === null) continue;
         const [, side, asset, day, month, year] = match;
         const expiry = Date.UTC(2000 + Number(year), Number(month) - 1, Number(day));
-        if (expiry < today) continue;
-        dates.add(expiry);
+        if (expiry < firstDay) continue;
         spots[asset] ??= positive(ticker.spot_price);
         const chain = chains[asset];
         if (!chain.has(expiry)) chain.set(expiry, { C: new Map(), P: new Map() });
         chain.get(expiry)[side].set(strike, ticker.quotes ?? {});
     }
-    return { chains, futures, spots, first: dates.size ? Math.min(...dates) : null };
+    return { chains, futures, spots };
 }
 
 function element(tag, text) {
@@ -132,6 +136,7 @@ export default function ({ parentElement, data }) {
             section.append(heading, columns);
             return {
                 heading,
+                columns,
                 tables: sides.map(([, side]) => {
                     const container = element("div");
                     columns.append(container);
@@ -142,18 +147,25 @@ export default function ({ parentElement, data }) {
     });
     grid.hidden = true;
 
-    function render({ chains, futures: prices, spots, first }) {
+    function render({ chains, futures: prices, spots }) {
         updateText(futures, assets.map(asset =>
             prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
         ).join(" · "));
-        grid.hidden = first === null;
-        updateText(status, first === null ? "Delta has no upcoming option expiries for these assets." : "");
-        if (first === null) return;
+        grid.hidden = assets.every(asset => !chains[asset].size);
+        updateText(status, grid.hidden ? "Delta has no upcoming option expiries for these assets." : "");
+        if (grid.hidden) return;
         views.forEach((pairs, assetIndex) => {
             const asset = assets[assetIndex];
             const chain = chains[asset];
-            const firstDay = asset === "XAUT" && chain.size ? Math.min(...chain.keys()) : first;
-            pairs.forEach(({ heading, tables }, index) => {
+            const firstDay = chain.size ? Math.min(...chain.keys()) : null;
+            pairs.forEach(({ heading, columns, tables }, index) => {
+                columns.hidden = firstDay === null;
+                if (firstDay === null) {
+                    heading.hidden = index > 0;
+                    updateText(heading, "No upcoming expiry");
+                    return;
+                }
+                heading.hidden = false;
                 const near = firstDay + dayMs * index;
                 const far = near + dayMs;
                 updateText(heading, `${dateLabel.format(near)} / ${dateLabel.format(far)}`);
@@ -172,8 +184,15 @@ export default function ({ parentElement, data }) {
     let timer;
     let controller;
     let lastSuccess = performance.now();
+    let lastTickers;
+    let windowStart;
     async function refresh() {
         const started = performance.now();
+        const firstDay = firstEligibleDay(new Date());
+        if (lastTickers && firstDay !== windowStart) {
+            render(snapshot(lastTickers, firstDay));
+            windowStart = firstDay;
+        }
         controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
         try {
@@ -181,7 +200,9 @@ export default function ({ parentElement, data }) {
             const payload = await response.json();
             if (!response.ok || !payload.success || !Array.isArray(payload.result)) throw new Error("Delta quotes unavailable");
             if (active) {
-                render(snapshot(payload.result));
+                lastTickers = payload.result;
+                windowStart = firstEligibleDay(new Date());
+                render(snapshot(lastTickers, windowStart));
                 lastSuccess = performance.now();
             }
         } catch {
