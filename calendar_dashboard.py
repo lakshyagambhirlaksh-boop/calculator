@@ -23,6 +23,7 @@ from strategy_state import load_strategy, save_strategy, strategy_key
 API = "https://api.india.delta.exchange"
 PUBLIC_MODE = os.environ.get("CALCULATOR_PUBLIC") == "1"
 USE_POSITIONS_FEED = os.environ.get("CALCULATOR_POSITIONS_FEED") == "1"
+DEFAULT_LOTS = {"ETH": 100, "XAUT": 1000}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -663,7 +664,7 @@ def show_calculator(markets, market, side):
         contract_label = f"{option_label} {amount(selected_strike)}"
         control_key = f"{selection_key}-{code}-{selected_strike}"
         lots_key = f"{control_key}-lots"
-        st.session_state.setdefault(lots_key, 100 if asset == "ETH" else 1)
+        st.session_state.setdefault(lots_key, DEFAULT_LOTS.get(asset, 1))
         quantity_column, remove_column = st.columns([8, 1], vertical_alignment="bottom")
         lots = quantity_column.number_input(f"{contract_label} quantity (lots per leg)",
                                             min_value=1, step=1, key=lots_key)
