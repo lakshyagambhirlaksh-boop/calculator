@@ -1,4 +1,4 @@
-const assets = ["ETH", "BTC"];
+const assets = ["ETH", "BTC", "XAUT"];
 const sides = [["C", "Calls"], ["P", "Puts"]];
 const dayMs = 86400000;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
@@ -15,16 +15,17 @@ function positive(value) {
 function snapshot(tickers) {
     const parts = Object.fromEntries(indiaDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-    const chains = { ETH: new Map(), BTC: new Map() };
+    const chains = Object.fromEntries(assets.map(asset => [asset, new Map()]));
     const futures = {};
     const dates = new Set();
     for (const ticker of tickers) {
-        if (ticker.symbol === "ETHUSD" || ticker.symbol === "BTCUSD") {
-            futures[ticker.symbol.slice(0, 3)] = positive(ticker.close);
+        const futureAsset = assets.find(asset => ticker.symbol === asset + "USD");
+        if (futureAsset) {
+            futures[futureAsset] = positive(ticker.close);
             continue;
         }
         if (ticker.product_trading_status !== "operational") continue;
-        const match = /^([CP])-(ETH|BTC)-[^-]+-(\d{2})(\d{2})(\d{2})$/.exec(ticker.symbol);
+        const match = /^([CP])-(ETH|BTC|XAUT)-[^-]+-(\d{2})(\d{2})(\d{2})$/.exec(ticker.symbol);
         const strike = positive(ticker.strike_price);
         if (!match || strike === null) continue;
         const [, side, asset, day, month, year] = match;
@@ -125,7 +126,7 @@ export default function ({ parentElement, data }) {
             prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
         ).join(" · "));
         grid.hidden = first === null;
-        updateText(status, first === null ? "Delta has no upcoming ETH or BTC option expiries." : "");
+        updateText(status, first === null ? "Delta has no upcoming option expiries for these assets." : "");
         if (first === null) return;
         views.forEach((pairs, assetIndex) => {
             const chain = chains[assets[assetIndex]];
@@ -143,7 +144,7 @@ export default function ({ parentElement, data }) {
 
     const url = new URL("/v2/tickers", data.api);
     url.searchParams.set("contract_types", "call_options,put_options,perpetual_futures");
-    url.searchParams.set("underlying_asset_symbols", "ETH,BTC");
+    url.searchParams.set("underlying_asset_symbols", assets.join(","));
     let active = true;
     let timer;
     let controller;
