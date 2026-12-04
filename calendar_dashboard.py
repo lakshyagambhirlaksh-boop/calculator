@@ -568,6 +568,9 @@ daily_comparison = st.components.v2.component(
     .daily-quotes p:empty { display: none; }
     .daily-quotes [hidden] { display: none; }
     .asset-grid, .side-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
+    .xaut-comparison { grid-column: 1 / -1; min-width: 0; }
+    .xaut-pair-grid { display: grid; grid-template-columns: repeat(2, minmax(18rem, 1fr));
+                      gap: .875rem; overflow-x: auto; }
     .daily-quotes h4 { margin: .65rem 0 .35rem; }
     .daily-quotes h5 { margin: .75rem 0 .35rem; }
     .quote-table { max-height: 360px; overflow: auto; margin-top: .25rem; border-radius: .4rem;

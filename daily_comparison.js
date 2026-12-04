@@ -131,11 +131,20 @@ export default function ({ parentElement, data }) {
         const section = element("section");
         section.append(element("h4", asset));
         grid.append(section);
+        let pairContainer = section;
+        if (asset === "XAUT") {
+            section.className = "xaut-comparison";
+            pairContainer = element("div");
+            pairContainer.className = "xaut-pair-grid";
+            section.append(pairContainer);
+        }
         return [0, 1].map(() => {
             const heading = element("h5");
             const columns = element("div");
             columns.className = "side-grid";
-            section.append(heading, columns);
+            const pair = element("div");
+            pair.append(heading, columns);
+            pairContainer.append(pair);
             return {
                 heading,
                 columns,
