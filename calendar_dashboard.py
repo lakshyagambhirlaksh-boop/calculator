@@ -1,5 +1,6 @@
 """Standalone Delta India calendar spread calculator."""
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -8,19 +9,20 @@ from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
 from pathlib import Path
 from time import monotonic
-from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import altair as alt
 import streamlit as st
 
-from delta_positions import credentials, open_option_positions, position_error_label
+from delta_positions import position_snapshot
 from delta_quotes import fetch_quotes
+from positions_feed import HEADER as POSITIONS_HEADER, PATH as POSITIONS_PATH, URL as POSITIONS_URL
 from strategy_state import load_strategy, save_strategy, strategy_key
 
 
 API = "https://api.india.delta.exchange"
 PUBLIC_MODE = os.environ.get("CALCULATOR_PUBLIC") == "1"
+USE_POSITIONS_FEED = os.environ.get("CALCULATOR_POSITIONS_FEED") == "1"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -290,21 +292,16 @@ def public_ip():
         return "Unavailable"
 
 
-def position_snapshot():
+def account_snapshot():
+    if not USE_POSITIONS_FEED:
+        return position_snapshot()
+    request = Request(POSITIONS_URL, headers={POSITIONS_HEADER: "1"})
     try:
-        auth = credentials()
-    except (OSError, ValueError):
-        return None, "Credentials needed", "Add DELTA_API_KEY and DELTA_API_SECRET to this dashboard's .env file."
-    try:
-        return open_option_positions(auth), "Connected", None
-    except HTTPError as error:
-        if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
-            return None, "IP not whitelisted", "Add the public IP shown in the sidebar to the Delta API key's whitelist."
-        if error.code == 429 or error.code >= 500:
-            return None, "Temporarily unavailable", f"Delta returned HTTP {error.code}."
-        return None, "Connection failed", f"Delta returned HTTP {error.code}. Check the API key's account access."
-    except (OSError, HTTPException, ValueError, KeyError, TypeError):
-        return None, "Temporarily unavailable", "Could not load positions from Delta India. The dashboard will retry."
+        with urlopen(request, timeout=6) as response:
+            payload = json.load(response)
+        return payload["positions"], payload["status"], payload["detail"]
+    except (OSError, HTTPException, ValueError, KeyError):
+        return None, "Temporarily unavailable", "The private positions feed is temporarily unavailable."
 
 
 @st.cache_resource(show_spinner=False)
@@ -332,7 +329,7 @@ def current_position_snapshot():
         poll["future"] = None
     if poll["future"] is None and (now - poll["started"] >= 1 or st.session_state.get("_position_refresh_requested")):
         st.session_state.pop("_position_refresh_requested", None)
-        poll["future"] = position_executor().submit(position_snapshot)
+        poll["future"] = position_executor().submit(account_snapshot)
         poll["started"] = now
     return poll["snapshot"]
 
@@ -359,46 +356,62 @@ def connection_sidebar():
         st.warning(account_status)
 
 
-@st.fragment(run_every=1)
 def show_positions(markets):
-    positions, _, detail = current_position_snapshot()
     section = st.container(border=True)
     heading, actions, payoff = section.columns([4, 1.4, 1], vertical_alignment="center")
     heading.subheader("Open option positions")
     actions.button("Refresh positions", on_click=request_position_refresh)
-    show_payoff = payoff.toggle("Payoff", disabled=not positions, key="open-positions-payoff")
+    show_payoff = payoff.toggle("Payoff", key="open-positions-payoff")
+    if USE_POSITIONS_FEED:
+        positions = []
+        detail = None
+    else:
+        positions, _, detail = current_position_snapshot()
     if positions is None:
         section.info(detail)
-        return
-    if detail:
-        section.caption(detail)
-    if not positions:
+    elif not positions and not USE_POSITIONS_FEED:
         section.info("No open option positions.")
-        return
-    symbols = {position["symbol"] for position in positions}
-    tickers = [
-        {"symbol": ticker["symbol"], "contract_value": ticker.get("contract_value"),
-         "quotes": ticker.get("quotes") or {}}
-        for types in markets.values() for chains in types.values() for strikes in chains.values()
-        for ticker in strikes.values() if ticker["symbol"] in symbols
-    ]
-    with section:
-        live_positions(data={
-            "api": API,
-            "positions": [{"symbol": row["symbol"], "size": row["size"], "entry": row["entry"],
-                           "contractValue": row.get("contractValue"), "currency": row.get("quoteCurrency")}
-                          for row in positions],
-            "tickers": tickers,
-        }, key="live-open-positions")
-    section.caption("Running P&L uses Delta's best bid for longs and best ask for shorts. Actual fills can differ.")
+    else:
+        if detail:
+            section.caption(detail)
+        symbols = {position["symbol"] for position in positions}
+        tickers = [
+            {"symbol": ticker["symbol"], "contract_value": ticker.get("contract_value"),
+             "quotes": ticker.get("quotes") or {}}
+            for types in markets.values() for chains in types.values() for strikes in chains.values()
+            for ticker in strikes.values() if ticker["symbol"] in symbols
+        ]
+        with section:
+            live_positions(data={
+                "api": API,
+                "endpoint": POSITIONS_PATH if USE_POSITIONS_FEED else None,
+                "positions": [{"symbol": row["symbol"], "size": row["size"], "entry": row["entry"],
+                               "contractValue": row.get("contractValue"), "quoteCurrency": row.get("quoteCurrency")}
+                              for row in positions],
+                "tickers": tickers,
+            }, key="live-open-positions")
+        section.caption("Running P&L uses Delta's best bid for longs and best ask for shorts. Actual fills can differ.")
     if show_payoff:
         with section:
-            try:
-                current_markets, _ = option_chains()
-            except (OSError, ValueError):
-                st.info("Waiting for Delta quotes to update the open positions payoff.")
-            else:
-                show_open_positions_payoff(current_markets, positions)
+            show_live_positions_payoff()
+
+
+if not USE_POSITIONS_FEED:
+    show_positions = st.fragment(run_every=1)(show_positions)
+
+
+@st.fragment(run_every=1)
+def show_live_positions_payoff():
+    positions, _, detail = current_position_snapshot()
+    if not positions:
+        st.info(detail or "No open option positions.")
+        return
+    try:
+        markets, _ = option_chains()
+    except (OSError, ValueError):
+        st.info("Waiting for Delta quotes to update the open positions payoff.")
+    else:
+        show_open_positions_payoff(markets, positions)
 
 
 def show_open_positions_payoff(markets, positions):

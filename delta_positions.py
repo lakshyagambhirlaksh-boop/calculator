@@ -5,6 +5,7 @@ import json
 import re
 import time
 from decimal import Decimal
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -80,6 +81,23 @@ def open_option_positions(auth):
                 "quoteCurrency": (product.get("quoting_asset") or {}).get("symbol"),
             })
     return rows
+
+
+def position_snapshot():
+    try:
+        auth = credentials()
+    except (OSError, ValueError):
+        return None, "Credentials needed", "Add DELTA_API_KEY and DELTA_API_SECRET to this dashboard's .env file."
+    try:
+        return open_option_positions(auth), "Connected", None
+    except HTTPError as error:
+        if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
+            return None, "IP not whitelisted", "Add the public IP shown in the sidebar to the Delta API key's whitelist."
+        if error.code == 429 or error.code >= 500:
+            return None, "Temporarily unavailable", f"Delta returned HTTP {error.code}."
+        return None, "Connection failed", f"Delta returned HTTP {error.code}. Check the API key's account access."
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return None, "Temporarily unavailable", "Could not load positions from Delta India. The dashboard will retry."
 
 
 
