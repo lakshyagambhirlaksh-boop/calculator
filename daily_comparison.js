@@ -13,14 +13,17 @@ function positive(value) {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function firstEligibleDay(now) {
+function expiryWindow(now) {
     const parts = Object.fromEntries(indiaDate.formatToParts(now).map(({ type, value }) => [type, value]));
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-    const afterRollover = Number(parts.hour) * 60 + Number(parts.minute) >= 17 * 60 + 31;
-    return today + (afterRollover ? dayMs : 0);
+    const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+    return Object.fromEntries(assets.map(asset => {
+        const rollover = (asset === "XAUT" ? 21 : 17) * 60 + 31;
+        return [asset, today + (minutes >= rollover ? dayMs : 0)];
+    }));
 }
 
-function snapshot(tickers, firstDay) {
+function snapshot(tickers, firstDays) {
     const chains = Object.fromEntries(assets.map(asset => [asset, new Map()]));
     const futures = {};
     const spots = {};
@@ -37,7 +40,7 @@ function snapshot(tickers, firstDay) {
         if (!match || strike === null) continue;
         const [, side, asset, day, month, year] = match;
         const expiry = Date.UTC(2000 + Number(year), Number(month) - 1, Number(day));
-        if (expiry < firstDay) continue;
+        if (expiry < firstDays[asset]) continue;
         spots[asset] ??= positive(ticker.spot_price);
         const chain = chains[asset];
         if (!chain.has(expiry)) chain.set(expiry, { C: new Map(), P: new Map() });
@@ -188,10 +191,10 @@ export default function ({ parentElement, data }) {
     let windowStart;
     async function refresh() {
         const started = performance.now();
-        const firstDay = firstEligibleDay(new Date());
-        if (lastTickers && firstDay !== windowStart) {
-            render(snapshot(lastTickers, firstDay));
-            windowStart = firstDay;
+        const firstDays = expiryWindow(new Date());
+        if (lastTickers && assets.some(asset => firstDays[asset] !== windowStart[asset])) {
+            render(snapshot(lastTickers, firstDays));
+            windowStart = firstDays;
         }
         controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
@@ -201,7 +204,7 @@ export default function ({ parentElement, data }) {
             if (!response.ok || !payload.success || !Array.isArray(payload.result)) throw new Error("Delta quotes unavailable");
             if (active) {
                 lastTickers = payload.result;
-                windowStart = firstEligibleDay(new Date());
+                windowStart = expiryWindow(new Date());
                 render(snapshot(lastTickers, windowStart));
                 lastSuccess = performance.now();
             }
