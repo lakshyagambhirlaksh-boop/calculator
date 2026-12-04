@@ -104,7 +104,8 @@ export default function ({ parentElement, data }) {
         const section = element("section");
         section.append(element("h4", asset));
         grid.append(section);
-        return [0, 1].map(() => {
+        const pairCount = asset === "XAUT" ? 1 : 2;
+        return Array.from({ length: pairCount }, () => {
             const heading = element("h5");
             const columns = element("div");
             columns.className = "side-grid";
@@ -129,9 +130,11 @@ export default function ({ parentElement, data }) {
         updateText(status, first === null ? "Delta has no upcoming option expiries for these assets." : "");
         if (first === null) return;
         views.forEach((pairs, assetIndex) => {
-            const chain = chains[assets[assetIndex]];
+            const asset = assets[assetIndex];
+            const chain = chains[asset];
+            const firstDay = asset === "XAUT" && chain.size ? Math.min(...chain.keys()) : first;
             pairs.forEach(({ heading, tables }, index) => {
-                const near = first + dayMs * index;
+                const near = firstDay + dayMs * index;
                 const far = near + dayMs;
                 updateText(heading, `${dateLabel.format(near)} / ${dateLabel.format(far)}`);
                 tables.forEach((table, sideIndex) => {
