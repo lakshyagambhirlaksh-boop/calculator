@@ -544,6 +544,7 @@ daily_comparison = st.components.v2.component(
     .quote-table th, .quote-table td { padding: .35rem .45rem; text-align: right;
                                       border-bottom: 1px solid var(--st-border-color, #d5d9df); }
     .quote-table th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
+    .quote-table .daily-atm { background: rgba(13, 148, 136, .22); font-weight: bold; }
     @media (max-width: 760px) { .asset-grid { grid-template-columns: 1fr; } }
     """,
 )

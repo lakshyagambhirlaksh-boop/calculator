@@ -17,11 +17,13 @@ function snapshot(tickers) {
     const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
     const chains = Object.fromEntries(assets.map(asset => [asset, new Map()]));
     const futures = {};
+    const spots = {};
     const dates = new Set();
     for (const ticker of tickers) {
         const futureAsset = assets.find(asset => ticker.symbol === asset + "USD");
         if (futureAsset) {
             futures[futureAsset] = positive(ticker.close);
+            spots[futureAsset] = positive(ticker.spot_price) ?? spots[futureAsset];
             continue;
         }
         if (ticker.product_trading_status !== "operational") continue;
@@ -32,11 +34,12 @@ function snapshot(tickers) {
         const expiry = Date.UTC(2000 + Number(year), Number(month) - 1, Number(day));
         if (expiry < today) continue;
         dates.add(expiry);
+        spots[asset] ??= positive(ticker.spot_price);
         const chain = chains[asset];
         if (!chain.has(expiry)) chain.set(expiry, { C: new Map(), P: new Map() });
         chain.get(expiry)[side].set(strike, ticker.quotes ?? {});
     }
-    return { chains, futures, first: dates.size ? Math.min(...dates) : null };
+    return { chains, futures, spots, first: dates.size ? Math.min(...dates) : null };
 }
 
 function element(tag, text) {
@@ -64,9 +67,11 @@ function makeTable(container, side) {
     return { viewport, body: table.createTBody(), notice, rows: new Map() };
 }
 
-function renderTable(view, near, far) {
+function renderTable(view, near, far, spot, expiry) {
     const previous = view.rows;
     const next = new Map();
+    let atmRow;
+    let atmDistance = Infinity;
     if (near && far) {
         for (const strike of [...near.keys()].sort((a, b) => a - b)) {
             const bid = positive(near.get(strike).best_bid);
@@ -77,6 +82,10 @@ function renderTable(view, near, far) {
             const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
             updateText(row.cells[1], value);
             next.set(strike, row);
+            if (spot != null && Math.abs(strike - spot) < atmDistance) {
+                atmDistance = Math.abs(strike - spot);
+                atmRow = row;
+            }
         }
     }
     const previousKeys = [...previous.keys()];
@@ -89,6 +98,17 @@ function renderTable(view, near, far) {
     view.viewport.hidden = next.size === 0;
     view.notice.hidden = next.size > 0;
     updateText(view.notice, !near || !far ? "Expiry unavailable." : "No matching strikes with both quotes.");
+    if (view.atmRow !== atmRow) {
+        view.atmRow?.classList.remove("daily-atm");
+        atmRow?.classList.add("daily-atm");
+        view.atmRow = atmRow;
+    }
+    if (atmRow && view.centeredExpiry !== expiry) {
+        const viewport = view.viewport;
+        viewport.scrollTop += atmRow.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+            - (viewport.clientHeight - atmRow.offsetHeight) / 2;
+        view.centeredExpiry = expiry;
+    }
 }
 
 export default function ({ parentElement, data }) {
@@ -122,7 +142,7 @@ export default function ({ parentElement, data }) {
     });
     grid.hidden = true;
 
-    function render({ chains, futures: prices, first }) {
+    function render({ chains, futures: prices, spots, first }) {
         updateText(futures, assets.map(asset =>
             prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
         ).join(" · "));
@@ -139,7 +159,7 @@ export default function ({ parentElement, data }) {
                 updateText(heading, `${dateLabel.format(near)} / ${dateLabel.format(far)}`);
                 tables.forEach((table, sideIndex) => {
                     const code = sides[sideIndex][0];
-                    renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code]);
+                    renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code], spots[asset], near);
                 });
             });
         });
