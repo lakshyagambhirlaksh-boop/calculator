@@ -78,7 +78,9 @@ def positive_number(value):
 @st.cache_data(ttl=0.75, show_spinner=False)
 def option_chains(asset_filter=None):
     markets = {}
-    for ticker in fetch_quotes(API, asset_filter):
+    tickers = fetch_quotes(API, asset_filter)
+    now = datetime.now(IST)
+    for ticker in tickers:
         parts = (ticker.get("symbol") or "").split("-")
         if len(parts) != 4 or parts[0] not in {"C", "P"} or ticker.get("product_trading_status") != "operational":
             continue
@@ -88,9 +90,15 @@ def option_chains(asset_filter=None):
             expiry = datetime.strptime(expiry_code, "%d%m%y").date()
         except ValueError:
             continue
-        if strike is not None:
+        rollover_hour = 21 if asset == "XAUT" else 17
+        first_day = now.date() + timedelta(days=(now.hour, now.minute) >= (rollover_hour, 31))
+        if strike is not None and expiry >= first_day:
             markets.setdefault(asset, {}).setdefault(option_type, {}).setdefault(expiry, {})[strike] = ticker
     return markets, datetime.now(timezone.utc)
+
+
+def listed_expiries(option_types):
+    return sorted({expiry for chain in option_types.values() for expiry in chain})
 
 
 def quote(ticker, field):
@@ -342,10 +350,16 @@ def connection_sidebar():
     if not PUBLIC_MODE:
         st.metric("Public IPv4", public_ip())
     try:
-        _, fetched_at = option_chains()
+        markets, fetched_at = option_chains()
     except (OSError, ValueError):
         st.error("Market data unavailable")
     else:
+        asset = st.session_state.get("underlying")
+        previous = st.session_state.get("_visible_chain_expiries")
+        current = (asset, listed_expiries(markets.get(asset, {})))
+        if previous is not None and previous[0] == asset and previous != current:
+            st.session_state["_visible_chain_expiries"] = current
+            st.rerun()
         st.success("Market data connected")
         st.caption(f"Latest quote snapshot {fetched_at.astimezone(IST):%H:%M:%S} IST")
     if account_status is None:
@@ -612,7 +626,8 @@ def show_calculator(markets, market, side):
     option_type = side.radio("Option type", sorted(option_types), horizontal=True,
                              format_func={"C": "Call", "P": "Put"}.__getitem__, key=option_key)
     chains = option_types[option_type]
-    expiries = sorted({expiry for chain in option_types.values() for expiry in chain})
+    expiries = listed_expiries(option_types)
+    st.session_state["_visible_chain_expiries"] = (asset, expiries)
     expiry_key = f"chain-expiry-{asset}"
     keep_valid_choice(expiry_key, expiries, expiries[0])
     expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, required=True,
