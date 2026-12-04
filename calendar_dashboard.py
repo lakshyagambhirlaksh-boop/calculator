@@ -1,5 +1,6 @@
 """Standalone Delta India calendar spread calculator."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from ipaddress import IPv4Address
@@ -297,22 +298,46 @@ def position_snapshot():
     except HTTPError as error:
         if position_error_label(error) == "HTTP 401: ip_not_whitelisted_for_api_key":
             return None, "IP not whitelisted", "Add the public IP shown in the sidebar to the Delta API key's whitelist."
+        if error.code == 429 or error.code >= 500:
+            return None, "Temporarily unavailable", f"Delta returned HTTP {error.code}."
         return None, "Connection failed", f"Delta returned HTTP {error.code}. Check the API key's account access."
     except (OSError, HTTPException, ValueError, KeyError, TypeError):
-        return None, "Connection failed", "Could not load positions from Delta India. Check the account connection."
+        return None, "Temporarily unavailable", "Could not load positions from Delta India. The dashboard will retry."
+
+
+@st.cache_resource(show_spinner=False)
+def position_executor():
+    return ThreadPoolExecutor(max_workers=2, thread_name_prefix="delta-positions")
+
+
+def request_position_refresh():
+    st.session_state["_position_refresh_requested"] = True
 
 
 def current_position_snapshot():
     now = monotonic()
-    cached = st.session_state.get("_positions_snapshot")
-    if cached is None or now - cached[0] >= 1:
-        cached = now, position_snapshot()
-        st.session_state["_positions_snapshot"] = cached
-    return cached[1]
+    poll = st.session_state.setdefault("_position_poll", {
+        "future": None, "started": -float("inf"),
+        "snapshot": (None, "Awaiting Delta", "Waiting for the first positions response from Delta."),
+    })
+    if poll["future"] is not None and poll["future"].done():
+        positions, status, detail = poll["future"].result()
+        previous = poll["snapshot"][0]
+        if status == "Temporarily unavailable" and previous is not None:
+            positions = previous
+            detail = "Delta is temporarily unavailable. Showing the last confirmed positions."
+        poll["snapshot"] = positions, status, detail
+        poll["future"] = None
+    if poll["future"] is None and (now - poll["started"] >= 1 or st.session_state.get("_position_refresh_requested")):
+        st.session_state.pop("_position_refresh_requested", None)
+        poll["future"] = position_executor().submit(position_snapshot)
+        poll["started"] = now
+    return poll["snapshot"]
 
 
 @st.fragment(run_every=1)
 def connection_sidebar():
+    _, status, _ = current_position_snapshot()
     st.subheader("Delta Exchange India")
     st.metric("Public IPv4", public_ip())
     try:
@@ -322,12 +347,11 @@ def connection_sidebar():
     else:
         st.success("Market data connected")
         st.caption(f"Latest quote snapshot {fetched_at.astimezone(IST):%H:%M:%S} IST")
-    positions, status, _ = current_position_snapshot()
     st.caption("Positions account")
-    if positions is None:
-        st.warning(status)
-    else:
+    if status == "Connected":
         st.success(status)
+    else:
+        st.warning(status)
 
 
 @st.fragment(run_every=1)
@@ -336,11 +360,13 @@ def show_positions(markets):
     section = st.container(border=True)
     heading, actions, payoff = section.columns([4, 1.4, 1], vertical_alignment="center")
     heading.subheader("Open option positions")
-    actions.button("Refresh positions", on_click=st.session_state.pop, args=("_positions_snapshot", None))
+    actions.button("Refresh positions", on_click=request_position_refresh)
     show_payoff = payoff.toggle("Payoff", disabled=not positions, key="open-positions-payoff")
     if positions is None:
         section.info(detail)
         return
+    if detail:
+        section.caption(detail)
     if not positions:
         section.info("No open option positions.")
         return
