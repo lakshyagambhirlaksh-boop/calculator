@@ -1,5 +1,6 @@
 """Standalone Delta India calendar spread calculator."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
@@ -19,6 +20,7 @@ from strategy_state import load_strategy, save_strategy, strategy_key
 
 
 API = "https://api.india.delta.exchange"
+PUBLIC_MODE = os.environ.get("CALCULATOR_PUBLIC") == "1"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -337,9 +339,10 @@ def current_position_snapshot():
 
 @st.fragment(run_every=1)
 def connection_sidebar():
-    _, status, _ = current_position_snapshot()
+    account_status = None if PUBLIC_MODE else current_position_snapshot()[1]
     st.subheader("Delta Exchange India")
-    st.metric("Public IPv4", public_ip())
+    if not PUBLIC_MODE:
+        st.metric("Public IPv4", public_ip())
     try:
         _, fetched_at = option_chains()
     except (OSError, ValueError):
@@ -347,11 +350,13 @@ def connection_sidebar():
     else:
         st.success("Market data connected")
         st.caption(f"Latest quote snapshot {fetched_at.astimezone(IST):%H:%M:%S} IST")
+    if account_status is None:
+        return
     st.caption("Positions account")
-    if status == "Connected":
-        st.success(status)
+    if account_status == "Connected":
+        st.success(account_status)
     else:
-        st.warning(status)
+        st.warning(account_status)
 
 
 @st.fragment(run_every=1)
@@ -579,7 +584,8 @@ def main():
         else:
             st.info("Delta returned no listed options.")
     show_daily_comparison()
-    show_positions(markets)
+    if not PUBLIC_MODE:
+        show_positions(markets)
 
 
 def show_calculator(markets, market, side):
@@ -731,8 +737,11 @@ def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike, *,
 
 
 if __name__ == "__main__":
-    restore_strategy()
-    try:
+    if PUBLIC_MODE:
         main()
-    finally:
-        persist_strategy()
+    else:
+        restore_strategy()
+        try:
+            main()
+        finally:
+            persist_strategy()

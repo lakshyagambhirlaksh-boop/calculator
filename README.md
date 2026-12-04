@@ -4,6 +4,8 @@ Read-only Streamlit dashboard for Delta Exchange India. Browse live option chain
 
 The calculator saves your selected market, expiries, strikes, and quantities locally in `.calendar-strategy.json` and restores them after a refresh or restart.
 
+Set `CALCULATOR_PUBLIC=1` for a public deployment. Public mode skips Delta account access and keeps strategy selections in each browser session.
+
 ## Run locally
 
 ```powershell
