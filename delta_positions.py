@@ -7,7 +7,9 @@ import time
 from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from delta_quotes import open_delta_url as urlopen
 
 POSITIONS_PATH = "/v2/positions/margined"
 POSITIONS_QUERY = "?contract_types=call_options%2Cput_options"

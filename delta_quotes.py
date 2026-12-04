@@ -2,11 +2,84 @@
 
 import argparse
 import json
+import os
+import socket
 import time
 from datetime import datetime
+from http.client import HTTPSConnection
+from ipaddress import IPv4Address
+from threading import Lock
 from urllib.error import URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPSHandler, Request, build_opener, urlopen
+
+
+_delta_dns_lock = Lock()
+_delta_dns_cache = (0.0, ())
+
+
+def _delta_ipv4_addresses():
+    global _delta_dns_cache
+    with _delta_dns_lock:
+        expires, addresses = _delta_dns_cache
+        if time.monotonic() < expires:
+            return addresses
+        request = Request(
+            "https://1.1.1.1/dns-query?name=api.india.delta.exchange&type=A",
+            headers={"Accept": "application/dns-json"},
+        )
+        try:
+            with urlopen(request, timeout=2) as response:
+                records = json.load(response).get("Answer", [])
+            addresses = tuple(str(IPv4Address(record["data"])) for record in records if record.get("type") == 1)
+            if addresses:
+                ttl = max(1, min(60, *(int(record.get("TTL", 1)) for record in records)))
+                _delta_dns_cache = (time.monotonic() + ttl, addresses)
+                return addresses
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return ()
+
+
+def _connect_ipv4(address, timeout, source_address):
+    host, port = address
+    last_error = OSError(f"No IPv4 address available for {host}")
+    addresses = _delta_ipv4_addresses() if host == "api.india.delta.exchange" else ()
+    endpoints = [(ip, port) for ip in addresses] or [
+        endpoint for _, _, _, _, endpoint in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    ]
+    for endpoint in endpoints:
+        connection = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(timeout)
+            if source_address is not None:
+                connection.bind(source_address)
+            connection.connect(endpoint)
+            return connection
+        except OSError as error:
+            connection.close()
+            last_error = error
+    raise last_error
+
+
+class _IPv4Connection(HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_ipv4
+
+
+class _IPv4Handler(HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_IPv4Connection, request)
+
+
+_ipv4_opener = build_opener(_IPv4Handler())
+
+
+def open_delta_url(request, *, timeout):
+    if os.environ.get("DELTA_IPV4_ONLY") == "1":
+        return _ipv4_opener.open(request, timeout=timeout)
+    return urlopen(request, timeout=timeout)
 
 
 def fetch_quotes(api, underlying=None, *, include_futures=False):
@@ -25,7 +98,7 @@ def fetch_tickers(api, contract_types, underlying=None):
         f"{api}/v2/tickers?{query}",
         headers={"Accept": "application/json", "User-Agent": "delta-option-monitor/1.0"},
     )
-    with urlopen(request, timeout=3) as response:
+    with open_delta_url(request, timeout=3) as response:
         payload = json.load(response)
     if not payload.get("success") or not isinstance(payload.get("result"), list):
         raise ValueError("Delta returned an invalid ticker response")
