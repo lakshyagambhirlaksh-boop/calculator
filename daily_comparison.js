@@ -46,7 +46,7 @@ function snapshot(tickers, firstDays) {
         if (!chain.has(expiry)) chain.set(expiry, { C: new Map(), P: new Map() });
         chain.get(expiry)[side].set(strike, ticker.quotes ?? {});
     }
-    return { chains, futures, spots };
+    return { chains, futures, spots, firstDays };
 }
 
 function element(tag, text) {
@@ -131,8 +131,7 @@ export default function ({ parentElement, data }) {
         const section = element("section");
         section.append(element("h4", asset));
         grid.append(section);
-        const pairCount = asset === "XAUT" ? 1 : 2;
-        return Array.from({ length: pairCount }, () => {
+        return [0, 1].map(() => {
             const heading = element("h5");
             const columns = element("div");
             columns.className = "side-grid";
@@ -150,7 +149,7 @@ export default function ({ parentElement, data }) {
     });
     grid.hidden = true;
 
-    function render({ chains, futures: prices, spots }) {
+    function render({ chains, futures: prices, spots, firstDays }) {
         updateText(futures, assets.map(asset =>
             prices[asset] == null ? `${asset} futures unavailable` : `${asset} futures $${number.format(prices[asset])}`
         ).join(" · "));
@@ -169,9 +168,21 @@ export default function ({ parentElement, data }) {
                     return;
                 }
                 heading.hidden = false;
-                const near = firstDay + dayMs * index;
-                const far = near + dayMs;
-                updateText(heading, `${dateLabel.format(near)} / ${dateLabel.format(far)}`);
+                let near = firstDay + dayMs * index;
+                let far = near + dayMs;
+                const weekly = asset === "XAUT" && index === 1;
+                if (weekly) {
+                    if (firstDay > firstDays[asset] + dayMs) {
+                        columns.hidden = true;
+                        updateText(heading, "Weekly comparison needs an active daily expiry");
+                        return;
+                    }
+                    near = chain.has(firstDay + dayMs) ? firstDay + dayMs : firstDay;
+                    const daysToFriday = (5 - new Date(near).getUTCDay() + 7) % 7 || 7;
+                    far = near + dayMs * daysToFriday;
+                }
+                const dates = `${dateLabel.format(near)} / ${dateLabel.format(far)}`;
+                updateText(heading, weekly ? `Weekly · ${dates}` : dates);
                 tables.forEach((table, sideIndex) => {
                     const code = sides[sideIndex][0];
                     renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code], spots[asset], near);
