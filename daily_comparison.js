@@ -229,7 +229,7 @@ export default function ({ parentElement, data }) {
             windowStart = firstDays;
         }
         controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
+        const timeout = setTimeout(() => controller.abort(), 15000);
         try {
             const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
             const payload = await response.json();
