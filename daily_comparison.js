@@ -1,6 +1,7 @@
 const assets = ["ETH", "BTC", "XAUT"];
 const sides = [["C", "Calls"], ["P", "Puts"]];
 const dayMs = 86400000;
+const firstWeeklyExpiry = Date.UTC(2026, 11, 18);
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
 const dateLabel = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
 const indiaDate = new Intl.DateTimeFormat("en-CA", {
@@ -138,7 +139,7 @@ export default function ({ parentElement, data }) {
             pairContainer.className = "xaut-pair-grid";
             section.append(pairContainer);
         }
-        return [0, 1].map(() => {
+        return (asset === "XAUT" ? [0, 1] : [0]).map(() => {
             const heading = element("h5");
             const columns = element("div");
             columns.className = "side-grid";
@@ -179,8 +180,18 @@ export default function ({ parentElement, data }) {
                 heading.hidden = false;
                 let near = firstDay + dayMs * index;
                 let far = near + dayMs;
-                const weekly = asset === "XAUT" && index === 1;
-                if (weekly) {
+                const weekly = asset !== "XAUT" || index === 1;
+                if (asset !== "XAUT") {
+                    near = [...chain.keys()].sort((a, b) => a - b).find(day =>
+                        day >= firstWeeklyExpiry && new Date(day).getUTCDay() === 5 && chain.has(day + 7 * dayMs)
+                    );
+                    if (near === undefined) {
+                        columns.hidden = true;
+                        updateText(heading, "No consecutive weekly expiries available");
+                        return;
+                    }
+                    far = near + 7 * dayMs;
+                } else if (weekly) {
                     if (firstDay > firstDays[asset] + dayMs) {
                         columns.hidden = true;
                         updateText(heading, "Weekly comparison needs an active daily expiry");

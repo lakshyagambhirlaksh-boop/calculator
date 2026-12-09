@@ -587,7 +587,7 @@ daily_comparison = st.components.v2.component(
 
 
 def show_daily_comparison():
-    st.subheader("Daily expiry comparison")
+    st.subheader("Expiry comparisons")
     daily_comparison(data={"api": API}, key="daily-comparison")
 
 
