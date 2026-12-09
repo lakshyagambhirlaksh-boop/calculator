@@ -215,6 +215,7 @@ export default function ({ parentElement, data }) {
     const url = new URL("/v2/tickers", data.api);
     url.searchParams.set("contract_types", "call_options,put_options,perpetual_futures");
     url.searchParams.set("underlying_asset_symbols", assets.join(","));
+    let quoteSource = "/_calculator/comparison-quotes";
     let active = true;
     let timer;
     let controller;
@@ -231,7 +232,13 @@ export default function ({ parentElement, data }) {
         controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
-            const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+            const options = { signal: controller.signal, cache: "no-store" };
+            let response = await fetch(quoteSource, options);
+            if (quoteSource !== url && (response.status === 404 ||
+                (response.ok && !response.headers.get("content-type")?.includes("application/json")))) {
+                quoteSource = url;
+                response = await fetch(quoteSource, options);
+            }
             const payload = await response.json();
             if (!response.ok || !payload.success || !Array.isArray(payload.result)) throw new Error("Delta quotes unavailable");
             if (active) {
