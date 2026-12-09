@@ -582,8 +582,7 @@ daily_comparison = st.components.v2.component(
     .quote-table th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
     .quote-table .daily-atm { background: rgba(13, 148, 136, .22); font-weight: bold; }
     @media (max-width: 760px) {
-        .asset-grid { grid-template-columns: minmax(0, 1fr); }
-        .xaut-pair-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .asset-grid, .xaut-pair-grid { grid-template-columns: minmax(0, 1fr); }
     }
     """,
 )
