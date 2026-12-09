@@ -139,7 +139,7 @@ export default function ({ parentElement, data }) {
             pairContainer.className = "xaut-pair-grid";
             section.append(pairContainer);
         }
-        return (asset === "XAUT" ? [0, 1] : [0]).map(() => {
+        return (asset === "XAUT" ? [0, 1] : [0, 1, 2]).map(() => {
             const heading = element("h5");
             const columns = element("div");
             columns.className = "side-grid";
@@ -180,8 +180,8 @@ export default function ({ parentElement, data }) {
                 heading.hidden = false;
                 let near = firstDay + dayMs * index;
                 let far = near + dayMs;
-                const weekly = asset !== "XAUT" || index === 1;
-                if (asset !== "XAUT") {
+                const weekly = index === (asset === "XAUT" ? 1 : 2);
+                if (weekly && asset !== "XAUT") {
                     const weeklyStart = Math.max(firstWeeklyExpiry, firstDays[asset] + 3 * dayMs);
                     near = [...chain.keys()].sort((a, b) => a - b).find(day =>
                         day >= weeklyStart && new Date(day).getUTCDay() === 5 && chain.has(day + 7 * dayMs)
