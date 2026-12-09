@@ -182,8 +182,9 @@ export default function ({ parentElement, data }) {
                 let far = near + dayMs;
                 const weekly = asset !== "XAUT" || index === 1;
                 if (asset !== "XAUT") {
+                    const weeklyStart = Math.max(firstWeeklyExpiry, firstDays[asset] + 3 * dayMs);
                     near = [...chain.keys()].sort((a, b) => a - b).find(day =>
-                        day >= firstWeeklyExpiry && new Date(day).getUTCDay() === 5 && chain.has(day + 7 * dayMs)
+                        day >= weeklyStart && new Date(day).getUTCDay() === 5 && chain.has(day + 7 * dayMs)
                     );
                     if (near === undefined) {
                         columns.hidden = true;
