@@ -361,7 +361,6 @@ def current_position_snapshot():
     return poll["snapshot"]
 
 
-@st.fragment(run_every=1)
 def connection_sidebar():
     account_status = None if PUBLIC_MODE else current_position_snapshot()[1]
     st.subheader("Delta Exchange India")
@@ -372,13 +371,6 @@ def connection_sidebar():
     except (OSError, ValueError):
         st.error("Market data unavailable")
     else:
-        asset = st.session_state.get("underlying")
-        previous = st.session_state.get("_visible_chain_expiries")
-        current = (asset, listed_expiries(markets.get(asset, {})))
-        if (previous is not None and previous[0] == asset and previous[1] and current[1]
-                and previous[1][0] < first_active_expiry(asset, datetime.now(IST)) <= current[1][0]):
-            st.session_state["_visible_chain_expiries"] = current
-            st.rerun()
         st.success("Market data connected")
         st.caption(f"Latest quote snapshot {fetched_at.astimezone(IST):%H:%M:%S} IST")
     if account_status is None:
@@ -430,11 +422,6 @@ def show_positions(markets):
             show_live_positions_payoff()
 
 
-if not USE_POSITIONS_FEED:
-    show_positions = st.fragment(run_every=1)(show_positions)
-
-
-@st.fragment(run_every=1)
 def show_live_positions_payoff():
     positions, _, detail = current_position_snapshot()
     if not positions:
@@ -653,7 +640,6 @@ def show_calculator(markets, market, side):
                              format_func={"C": "Call", "P": "Put"}.__getitem__, key=option_key)
     chains = option_types[option_type]
     expiries = listed_expiries(option_types)
-    st.session_state["_visible_chain_expiries"] = (asset, expiries)
     expiry_key = f"chain-expiry-{asset}"
     near_key, far_key = f"spread-near-{asset}", f"spread-far-{asset}"
     if len(expiries) >= 2:
@@ -724,7 +710,6 @@ def show_calculator(markets, market, side):
     show_live_strategy(asset, near_expiry, far_expiry, strike, sized_contracts)
 
 
-@st.fragment(run_every=1)
 def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
     try:
         markets, _ = option_chains(asset)
