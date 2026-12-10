@@ -57,6 +57,10 @@ def keep_valid_choice(key, choices, default):
         st.session_state[key] = default
 
 
+def follow_spread_expiry(chain_key, spread_key):
+    st.session_state[chain_key] = st.session_state[spread_key]
+
+
 def remove_calendar(selection_key, contract):
     selections = st.session_state.get(selection_key, [])
     st.session_state[selection_key] = [selection for selection in selections if selection != contract]
@@ -646,10 +650,12 @@ def show_calculator(markets, market, side):
     earlier, later = st.columns(2)
     near_key, far_key = f"spread-near-{asset}", f"spread-far-{asset}"
     keep_valid_choice(near_key, expiries[:-1], expiries[0])
-    near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str, key=near_key)
+    near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str, key=near_key,
+                                    on_change=follow_spread_expiry, args=(expiry_key, near_key))
     later_expiries = [date for date in expiries if date > near_expiry]
     keep_valid_choice(far_key, later_expiries, later_expiries[0])
-    far_expiry = later.selectbox("Later expiry · Buy", later_expiries, format_func=str, key=far_key)
+    far_expiry = later.selectbox("Later expiry · Buy", later_expiries, format_func=str, key=far_key,
+                                 on_change=follow_spread_expiry, args=(expiry_key, far_key))
     near_chain, far_chain = chains.get(near_expiry, {}), chains.get(far_expiry, {})
     strikes = sorted(near_chain.keys() & far_chain.keys())
     if not strikes:
