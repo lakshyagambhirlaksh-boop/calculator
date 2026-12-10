@@ -16,6 +16,7 @@ import streamlit as st
 
 from delta_positions import position_snapshot
 from delta_quotes import fetch_quotes
+from comparison_feed import PATH as COMPARISON_PATH, PORT as COMPARISON_PORT
 from positions_feed import HEADER as POSITIONS_HEADER, PATH as POSITIONS_PATH, URL as POSITIONS_URL
 from strategy_state import load_strategy, save_strategy, strategy_key
 
@@ -79,26 +80,39 @@ def positive_number(value):
     return number if number is not None and number > 0 else None
 
 
+def first_active_expiry(asset, now):
+    rollover_hour = 21 if asset == "XAUT" else 17
+    return now.date() + timedelta(days=(now.hour, now.minute) >= (rollover_hour, 31))
+
+
 @st.cache_data(ttl=0.75, show_spinner=False)
 def option_chains(asset_filter=None):
     markets = {}
-    tickers = fetch_quotes(API, asset_filter)
+    fetched_at = datetime.now(timezone.utc)
+    if os.environ.get("CALCULATOR_COMPARISON_FEED") == "1":
+        with urlopen(f"http://127.0.0.1:{COMPARISON_PORT}{COMPARISON_PATH}", timeout=0.5) as response:
+            snapshot = json.load(response)
+        tickers = snapshot["result"]
+        fetched_at = datetime.fromisoformat(snapshot["fetched_at"])
+    else:
+        tickers = fetch_quotes(API, asset_filter)
+        fetched_at = datetime.now(timezone.utc)
     now = datetime.now(IST)
     for ticker in tickers:
         parts = (ticker.get("symbol") or "").split("-")
         if len(parts) != 4 or parts[0] not in {"C", "P"} or ticker.get("product_trading_status") != "operational":
             continue
         option_type, asset, _, expiry_code = parts
+        if asset_filter is not None and asset != asset_filter:
+            continue
         strike = positive_number(ticker.get("strike_price"))
         try:
             expiry = datetime.strptime(expiry_code, "%d%m%y").date()
         except ValueError:
             continue
-        rollover_hour = 21 if asset == "XAUT" else 17
-        first_day = now.date() + timedelta(days=(now.hour, now.minute) >= (rollover_hour, 31))
-        if strike is not None and expiry >= first_day:
+        if strike is not None and expiry >= first_active_expiry(asset, now):
             markets.setdefault(asset, {}).setdefault(option_type, {}).setdefault(expiry, {})[strike] = ticker
-    return markets, datetime.now(timezone.utc)
+    return markets, fetched_at
 
 
 def listed_expiries(option_types):
@@ -361,7 +375,8 @@ def connection_sidebar():
         asset = st.session_state.get("underlying")
         previous = st.session_state.get("_visible_chain_expiries")
         current = (asset, listed_expiries(markets.get(asset, {})))
-        if previous is not None and previous[0] == asset and previous != current:
+        if (previous is not None and previous[0] == asset and previous[1] and current[1]
+                and previous[1][0] < first_active_expiry(asset, datetime.now(IST)) <= current[1][0]):
             st.session_state["_visible_chain_expiries"] = current
             st.rerun()
         st.success("Market data connected")

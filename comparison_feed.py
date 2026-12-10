@@ -5,11 +5,13 @@ import logging
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from datetime import datetime, timezone
 
 from delta_quotes import fetch_quotes
 
 
 PATH = "/_calculator/comparison-quotes"
+PORT = 8518
 snapshot = None
 
 
@@ -23,11 +25,14 @@ def refresh():
             for ticker in tickers:
                 row = {key: ticker.get(key) for key in (
                     "symbol", "product_trading_status", "strike_price", "spot_price", "close",
+                    "contract_value", "mark_vol", "greeks",
                 )}
                 quotes = ticker.get("quotes") or {}
-                row["quotes"] = {key: quotes.get(key) for key in ("best_bid", "best_ask")}
+                row["quotes"] = {key: quotes.get(key) for key in ("best_bid", "best_ask", "bid_iv", "mark_iv")}
                 result.append(row)
-            snapshot = json.dumps({"success": True, "result": result}, separators=(",", ":")).encode()
+            snapshot = json.dumps({
+                "success": True, "result": result, "fetched_at": datetime.now(timezone.utc).isoformat(),
+            }, separators=(",", ":")).encode()
         except (OSError, ValueError):
             logging.warning("Delta comparison quote refresh failed.", exc_info=True)
         time.sleep(max(0, 1 - (time.monotonic() - started)))
@@ -54,6 +59,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 8518), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
         Thread(target=refresh, daemon=True).start()
         server.serve_forever()
