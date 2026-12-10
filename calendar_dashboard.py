@@ -762,7 +762,7 @@ exit_target = st.components.v2.component(
     html="""<div class="exit-fields">
       <label>Exit date (IST)<input type="date"></label>
       <label>Exit time (IST)<input type="time"></label>
-      <label><span></span><input type="number" min="0.01" step="any"></label>
+      <label><span></span><input type="text" inputmode="decimal"></label>
     </div><p role="status"></p>
     <style>
       .exit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .8rem; }
