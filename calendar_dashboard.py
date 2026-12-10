@@ -757,12 +757,22 @@ def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
     show_exit_target(pairs, exit_ivs, asset, near_expiry, far_expiry, spot or strike, "strategy")
 
 
-def exit_target_pnl(pairs, exit_ivs, target_price, near_years, far_years):
-    return sum(
-        (model_price(target_price, strike, far_years, far_iv, is_call)
-         - model_price(target_price, strike, near_years, near_iv, is_call)) * quantity - debit
-        for (is_call, strike, quantity, debit, _), (near_iv, far_iv) in zip(pairs, exit_ivs, strict=True)
-    )
+exit_target = st.components.v2.component(
+    "exit_target",
+    html="""<div class="exit-fields">
+      <label>Exit date (IST)<input type="date"></label>
+      <label>Exit time (IST)<input type="time"></label>
+      <label><span></span><input type="number" min="0.01" step="any"></label>
+    </div><p role="status"></p>
+    <style>
+      .exit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .8rem; }
+      .exit-fields label { display: grid; gap: .35rem; min-width: 0; }
+      .exit-fields input { width: 100%; box-sizing: border-box; padding: .5rem; border-radius: .4rem;
+        border: 1px solid var(--st-border-color, #d5d9df); color: inherit;
+        background: var(--st-secondary-background-color, #eef1f5); font: inherit; }
+    </style>""",
+    js=Path(__file__).with_name("exit_target.js").read_text(encoding="utf-8"),
+)
 
 
 def show_exit_target(pairs, exit_ivs, asset, near_expiry, far_expiry, price, section):
@@ -776,22 +786,13 @@ def show_exit_target(pairs, exit_ivs, asset, near_expiry, far_expiry, price, sec
         st.info("The earlier leg is too close to expiry for a future exit target.")
         return
     default = min(earliest + timedelta(hours=1), near_close - timedelta(minutes=1))
-    key = f"exit-target-{section}-{asset}-{near_expiry}-{far_expiry}"
-    date_column, time_column, price_column = st.columns(3)
-    target_date = date_column.date_input("Exit date (IST)", default.date(), key=f"{key}-date")
-    target_time = time_column.time_input("Exit time (IST)", default.time(), step=60, key=f"{key}-time")
-    target_price = price_column.number_input(f"Target {asset} price", min_value=0.01, value=float(price),
-                                             format="%.2f", key=f"{key}-price")
-    target = datetime.combine(target_date, target_time, IST)
-    if not now < target < near_close:
-        st.info(f"Choose a future exit before {near_close:%d %b %Y, %I:%M %p} IST.")
-        return
-    if any(near_iv is None or far_iv is None for near_iv, far_iv in exit_ivs):
-        st.info("Waiting for Delta implied volatility for both legs.")
-        return
-    year = timedelta(days=365)
-    pnl = exit_target_pnl(pairs, exit_ivs, target_price, (near_close - target) / year, (far_close - target) / year)
-    st.metric("Estimated P&L at target before fees", amount(pnl))
+    exit_target(data={
+        "asset": asset, "price": price, "defaultTarget": default.isoformat(timespec="minutes")[:16],
+        "nearClose": near_close.isoformat(), "farClose": far_close.isoformat(),
+        "pairs": pairs, "ivs": exit_ivs, "section": section,
+        "endpoint": COMPARISON_PATH if os.environ.get("CALCULATOR_COMPARISON_FEED") == "1" else None,
+        "api": API, "nearCode": near_expiry.strftime("%d%m%y"), "farCode": far_expiry.strftime("%d%m%y"),
+    }, key=f"exit-target-{section}-{asset}-{near_expiry}-{far_expiry}")
     st.caption("Black–Scholes estimate using current Delta implied volatility held constant. Actual exit quotes can differ.")
 
 
