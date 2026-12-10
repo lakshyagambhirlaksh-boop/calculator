@@ -28,7 +28,7 @@ def refresh():
                     "contract_value", "mark_vol", "greeks",
                 )}
                 quotes = ticker.get("quotes") or {}
-                row["quotes"] = {key: quotes.get(key) for key in ("best_bid", "best_ask", "bid_iv", "mark_iv")}
+                row["quotes"] = {key: quotes.get(key) for key in ("best_bid", "best_ask", "bid_iv", "ask_iv", "mark_iv")}
                 result.append(row)
             snapshot = json.dumps({
                 "success": True, "result": result, "fetched_at": datetime.now(timezone.utc).isoformat(),

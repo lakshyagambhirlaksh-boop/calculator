@@ -3,7 +3,7 @@
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
@@ -466,13 +466,13 @@ def show_open_positions_payoff(markets, positions):
                     entry = positive_number(position["entry"])
                     if entry is None or multiplier is None:
                         continue
-                    iv = quote(ticker, "bid_iv")
+                    iv = quote(ticker, "ask_iv" if position["size"] < 0 else "bid_iv")
                     exit_quote = quote(ticker, "best_ask" if position["size"] < 0 else "best_bid")
                     by_strike.setdefault(strike, []).append((expiry, position, multiplier, entry, iv, exit_quote))
                     if (spot := positive_number(ticker.get("spot_price"))) is not None:
                         spots.setdefault(asset, spot)
             for strike, legs in by_strike.items():
-                for index, (near, short, short_size, sold, _, short_ask) in enumerate(legs):
+                for index, (near, short, short_size, sold, short_iv, short_ask) in enumerate(legs):
                     if short["size"] >= 0:
                         continue
                     for far, long, long_size, bought, iv, long_bid in legs[index + 1:]:
@@ -483,7 +483,8 @@ def show_open_positions_payoff(markets, positions):
                         current_pnl = ((sold - short_ask + long_bid - bought) * quantity
                                        if short_ask is not None and long_bid is not None else None)
                         groups.setdefault((asset, near, far), []).append(
-                            ((code == "C", strike, quantity, (bought - sold) * quantity, iv), 2 * lots, current_pnl)
+                            ((code == "C", strike, quantity, (bought - sold) * quantity, iv),
+                             2 * lots, current_pnl, (short_iv, iv))
                         )
     if not groups:
         st.info("No open calendar pairs can be priced. A pair needs an earlier short and later long of the same "
@@ -494,14 +495,15 @@ def show_open_positions_payoff(markets, positions):
         format_func=lambda group: f"{group[0]} · {group[1]:%d %b %Y} / {group[2]:%d %b %Y}",
     )
     matched = groups[group]
-    included_lots = sum(lots for _, lots, _ in matched)
+    included_lots = sum(row[1] for row in matched)
     open_lots = sum(abs(position["size"]) for position in positions)
     st.caption(f"Uses actual entry prices and {included_lots:,} of {open_lots:,} open lots across the matched legs.")
-    current = [pnl for _, _, pnl in matched]
+    current = [row[2] for row in matched]
     st.metric("Current P&L at bid/ask before fees",
               amount(sum(current)) if all(value is not None for value in current) else "—")
-    pairs = [pair for pair, _, _ in matched]
+    pairs = [row[0] for row in matched]
     show_calendar_payoff(pairs, asset, near, far, spots.get(asset), pairs[0][1], iv_source="Delta bid IV")
+    show_exit_target(pairs, [row[3] for row in matched], asset, near, far, spots.get(asset) or pairs[0][1], "positions")
 
 live_option_chain = st.components.v2.component(
     "live_option_chain",
@@ -731,6 +733,7 @@ def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
         return
     option_types = markets.get(asset, {})
     pairs = []
+    exit_ivs = []
     rows = []
     spot = None
     for code, selected_strike, lots in contracts:
@@ -751,6 +754,8 @@ def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
         quantity = lots * multiplier
         market_iv = quote(far, "mark_iv") or positive_number(far.get("mark_vol"))
         pairs.append((code == "C", selected_strike, quantity, (buy_ask - sell_bid) * quantity, market_iv))
+        exit_ivs.append((quote(near, "ask_iv") or quote(near, "mark_iv") or positive_number(near.get("mark_vol")),
+                         quote(far, "bid_iv") or market_iv))
     st.dataframe(rows, hide_index=True, width="stretch")
     if len(pairs) != len(contracts):
         st.info("Every pair needs matching contract sizes, an earlier bid, and a later ask. Remove any unavailable selection to price the remaining pairs.")
@@ -764,6 +769,45 @@ def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
         st.info("Waiting for Delta mark IV for a later option. Remove that pair to price the remaining selections.")
         return
     show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike)
+    show_exit_target(pairs, exit_ivs, asset, near_expiry, far_expiry, spot or strike, "strategy")
+
+
+def exit_target_pnl(pairs, exit_ivs, target_price, near_years, far_years):
+    return sum(
+        (model_price(target_price, strike, far_years, far_iv, is_call)
+         - model_price(target_price, strike, near_years, near_iv, is_call)) * quantity - debit
+        for (is_call, strike, quantity, debit, _), (near_iv, far_iv) in zip(pairs, exit_ivs, strict=True)
+    )
+
+
+def show_exit_target(pairs, exit_ivs, asset, near_expiry, far_expiry, price, section):
+    st.subheader("Early exit target")
+    expiry_time = time(21 if asset == "XAUT" else 17, 30)
+    near_close = datetime.combine(near_expiry, expiry_time, IST)
+    far_close = datetime.combine(far_expiry, expiry_time, IST)
+    now = datetime.now(IST)
+    earliest = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    if earliest >= near_close:
+        st.info("The earlier leg is too close to expiry for a future exit target.")
+        return
+    default = min(earliest + timedelta(hours=1), near_close - timedelta(minutes=1))
+    key = f"exit-target-{section}-{asset}-{near_expiry}-{far_expiry}"
+    date_column, time_column, price_column = st.columns(3)
+    target_date = date_column.date_input("Exit date (IST)", default.date(), key=f"{key}-date")
+    target_time = time_column.time_input("Exit time (IST)", default.time(), step=60, key=f"{key}-time")
+    target_price = price_column.number_input(f"Target {asset} price", min_value=0.01, value=float(price),
+                                             format="%.2f", key=f"{key}-price")
+    target = datetime.combine(target_date, target_time, IST)
+    if not now < target < near_close:
+        st.info(f"Choose a future exit before {near_close:%d %b %Y, %I:%M %p} IST.")
+        return
+    if any(near_iv is None or far_iv is None for near_iv, far_iv in exit_ivs):
+        st.info("Waiting for Delta implied volatility for both legs.")
+        return
+    year = timedelta(days=365)
+    pnl = exit_target_pnl(pairs, exit_ivs, target_price, (near_close - target) / year, (far_close - target) / year)
+    st.metric("Estimated P&L at target before fees", amount(pnl))
+    st.caption("Black–Scholes estimate using current Delta implied volatility held constant. Actual exit quotes can differ.")
 
 
 def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike, *, iv_source="Delta mark IV"):
