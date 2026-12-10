@@ -638,7 +638,15 @@ def show_calculator(markets, market, side):
     expiries = listed_expiries(option_types)
     st.session_state["_visible_chain_expiries"] = (asset, expiries)
     expiry_key = f"chain-expiry-{asset}"
-    keep_valid_choice(expiry_key, expiries, expiries[0])
+    near_key, far_key = f"spread-near-{asset}", f"spread-far-{asset}"
+    if len(expiries) >= 2:
+        keep_valid_choice(near_key, expiries[:-1], expiries[0])
+    chain_default = st.session_state[near_key] if len(expiries) >= 2 else expiries[0]
+    chain_scope_key = f"_chain-default-{asset}"
+    if st.session_state.get(chain_scope_key) != chain_default:
+        st.session_state[expiry_key] = chain_default
+        st.session_state[chain_scope_key] = chain_default
+    keep_valid_choice(expiry_key, expiries, chain_default)
     expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, required=True,
                       format_func=lambda date: date.strftime("%d %b %y"), key=expiry_key, wrap=True)
     if len(expiries) < 2:
@@ -648,8 +656,6 @@ def show_calculator(markets, market, side):
 
     st.subheader("Spread legs")
     earlier, later = st.columns(2)
-    near_key, far_key = f"spread-near-{asset}", f"spread-far-{asset}"
-    keep_valid_choice(near_key, expiries[:-1], expiries[0])
     near_expiry = earlier.selectbox("Earlier expiry · Sell", expiries[:-1], format_func=str, key=near_key,
                                     on_change=follow_spread_expiry, args=(expiry_key, near_key))
     later_expiries = [date for date in expiries if date > near_expiry]
