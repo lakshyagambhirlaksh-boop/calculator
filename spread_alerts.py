@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from comparison_feed import PATH, PORT
 
 
-THRESHOLDS = {"ETH": 2, "BTC": 100, "XAUT": 5}
+THRESHOLDS = {"ETH": 2, "BTC": 140, "XAUT": 5}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 ITM_SPOT_DISTANCE = Decimal("0.015")
 IST = timezone(timedelta(hours=5, minutes=30))
