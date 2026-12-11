@@ -1,4 +1,4 @@
-"""Send private Telegram alerts for small ATM and OTM calendar spreads."""
+"""Send private Telegram alerts for small daily calendar spreads near spot."""
 
 import json
 import logging
@@ -13,6 +13,7 @@ from comparison_feed import PATH, PORT
 
 THRESHOLDS = {"ETH": 2, "BTC": 100, "XAUT": 5}
 OTM_SPOT_DISTANCE = Decimal("0.02")
+ITM_SPOT_DISTANCE = Decimal("0.015")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 
@@ -73,15 +74,16 @@ def matching_alerts(tickers, now):
                 later = chain[far].get(side, {})
                 for strike in earlier.keys() & later.keys():
                     distance = strike - spot if side == "C" else spot - strike
-                    if strike != atm and not 0 < distance <= spot * OTM_SPOT_DISTANCE:
+                    if strike != atm and not -spot * ITM_SPOT_DISTANCE <= distance <= spot * OTM_SPOT_DISTANCE:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
                     if bid is not None and ask is not None and abs(bid - ask) < THRESHOLDS[asset]:
                         key = (asset, near, far, side, strike)
+                        moneyness = "ATM" if strike == atm else ("OTM" if distance > 0 else "ITM")
                         alerts[key] = (
                             f"{asset} {'Call' if side == 'C' else 'Put'} {strike:f} "
-                            f"{'ATM' if strike == atm else 'OTM'} · {near:%d %b} / {far:%d %b}\n"
+                            f"{moneyness} · {near:%d %b} / {far:%d %b}\n"
                             f"Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
     return alerts
