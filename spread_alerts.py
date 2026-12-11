@@ -17,6 +17,8 @@ OTM_SPOT_DISTANCE = Decimal("0.02")
 ITM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
+WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
+WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.025")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
@@ -89,9 +91,14 @@ def matching_alerts(tickers, now):
             comparisons.append(("Weekly", *weekly))
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
-            xaut_daily = asset == "XAUT" and period == "Daily"
-            otm_distance = spot * (XAUT_OTM_SPOT_DISTANCE if xaut_daily else OTM_SPOT_DISTANCE)
-            itm_distance = spot * (XAUT_ITM_SPOT_DISTANCE if xaut_daily else ITM_SPOT_DISTANCE)
+            if period == "Weekly":
+                itm_limit, otm_limit = WEEKLY_ITM_SPOT_DISTANCE, WEEKLY_OTM_SPOT_DISTANCE
+            elif asset == "XAUT":
+                itm_limit, otm_limit = XAUT_ITM_SPOT_DISTANCE, XAUT_OTM_SPOT_DISTANCE
+            else:
+                itm_limit, otm_limit = ITM_SPOT_DISTANCE, OTM_SPOT_DISTANCE
+            itm_distance = spot * itm_limit
+            otm_distance = spot * otm_limit
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
             for side in ("C", "P"):
