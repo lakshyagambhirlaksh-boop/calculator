@@ -1,10 +1,10 @@
-"""Send private Telegram alerts for small daily calendar spreads near spot."""
+"""Send private Telegram alerts for small calendar spreads near spot."""
 
 import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.request import Request, urlopen
 
@@ -12,10 +12,12 @@ from comparison_feed import PATH, PORT
 
 
 THRESHOLDS = {"ETH": 2, "BTC": 140, "XAUT": 5}
+WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 10}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 ITM_SPOT_DISTANCE = Decimal("0.015")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
+WEEK = timedelta(days=7)
 
 
 def positive(value):
@@ -32,6 +34,19 @@ def daily_expiry_pairs(asset, expiries):
     if asset != "XAUT":
         pairs.append((first + DAY, first + 2 * DAY))
     return [(near, far) for near, far in pairs if near in expiries and far in expiries]
+
+
+def weekly_expiry_pair(asset, expiries, first_day):
+    if asset == "XAUT":
+        first = min(expiries)
+        if first > first_day + DAY:
+            return None
+        near = first + DAY if first + DAY in expiries else first
+        far = near + DAY * ((4 - near.weekday()) % 7 or 7)
+        return (near, far) if far in expiries else None
+    cutoff = max(date(2026, 12, 18), first_day + 3 * DAY)
+    return next(((near, near + WEEK) for near in sorted(expiries)
+                 if near >= cutoff and near.weekday() == 4 and near + WEEK in expiries), None)
 
 
 def matching_alerts(tickers, now):
@@ -66,7 +81,12 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
-        for near, far in daily_expiry_pairs(asset, chain):
+        comparisons = [("Daily", near, far) for near, far in daily_expiry_pairs(asset, chain)]
+        weekly = weekly_expiry_pair(asset, chain, first_days[asset])
+        if weekly is not None:
+            comparisons.append(("Weekly", *weekly))
+        for period, near, far in comparisons:
+            limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
             for side in ("C", "P"):
@@ -78,12 +98,12 @@ def matching_alerts(tickers, now):
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
-                    if bid is not None and ask is not None and abs(bid - ask) < THRESHOLDS[asset]:
+                    if bid is not None and ask is not None and abs(bid - ask) < limit:
                         key = (asset, near, far, side, strike)
                         moneyness = "ATM" if strike == atm else ("OTM" if distance > 0 else "ITM")
                         alerts[key] = (
                             f"{asset} {'Call' if side == 'C' else 'Put'} {strike:f} "
-                            f"{moneyness} · {near:%d %b} / {far:%d %b}\n"
+                            f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
                             f"Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
     return alerts
