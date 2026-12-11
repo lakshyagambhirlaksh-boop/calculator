@@ -83,14 +83,15 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
-        otm_distance = spot * (XAUT_OTM_SPOT_DISTANCE if asset == "XAUT" else OTM_SPOT_DISTANCE)
-        itm_distance = spot * (XAUT_ITM_SPOT_DISTANCE if asset == "XAUT" else ITM_SPOT_DISTANCE)
         comparisons = [("Daily", near, far) for near, far in daily_expiry_pairs(asset, chain)]
         weekly = weekly_expiry_pair(asset, chain, first_days[asset])
         if weekly is not None:
             comparisons.append(("Weekly", *weekly))
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
+            xaut_daily = asset == "XAUT" and period == "Daily"
+            otm_distance = spot * (XAUT_OTM_SPOT_DISTANCE if xaut_daily else OTM_SPOT_DISTANCE)
+            itm_distance = spot * (XAUT_ITM_SPOT_DISTANCE if xaut_daily else ITM_SPOT_DISTANCE)
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
             for side in ("C", "P"):
