@@ -15,6 +15,8 @@ THRESHOLDS = {"ETH": 2, "BTC": 140, "XAUT": 5}
 WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 10}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 ITM_SPOT_DISTANCE = Decimal("0.015")
+XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
+XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
@@ -81,6 +83,8 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
+        otm_distance = spot * (XAUT_OTM_SPOT_DISTANCE if asset == "XAUT" else OTM_SPOT_DISTANCE)
+        itm_distance = spot * (XAUT_ITM_SPOT_DISTANCE if asset == "XAUT" else ITM_SPOT_DISTANCE)
         comparisons = [("Daily", near, far) for near, far in daily_expiry_pairs(asset, chain)]
         weekly = weekly_expiry_pair(asset, chain, first_days[asset])
         if weekly is not None:
@@ -94,7 +98,7 @@ def matching_alerts(tickers, now):
                 later = chain[far].get(side, {})
                 for strike in earlier.keys() & later.keys():
                     distance = strike - spot if side == "C" else spot - strike
-                    if strike != atm and not -spot * ITM_SPOT_DISTANCE <= distance <= spot * OTM_SPOT_DISTANCE:
+                    if strike != atm and not -itm_distance <= distance <= otm_distance:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
