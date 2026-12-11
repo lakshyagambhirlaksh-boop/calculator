@@ -12,7 +12,7 @@ from comparison_feed import PATH, PORT
 
 
 THRESHOLDS = {"ETH": 2, "BTC": 100, "XAUT": 5}
-OTM_STRIKE_LIMIT = 7
+OTM_SPOT_DISTANCE = Decimal("0.02")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
@@ -82,12 +82,10 @@ def matching_alerts(tickers, now):
             for side in ("C", "P"):
                 earlier = chain[near].get(side, {})
                 later = chain[far].get(side, {})
-                otm = sorted(
-                    (strike for strike in earlier if (strike > atm if side == "C" else strike < atm)),
-                    reverse=side == "P",
-                )
-                eligible = {atm, *otm[:OTM_STRIKE_LIMIT]}
-                for strike in eligible & earlier.keys() & later.keys():
+                for strike in earlier.keys() & later.keys():
+                    distance = strike - spot if side == "C" else spot - strike
+                    if strike != atm and not 0 < distance <= spot * OTM_SPOT_DISTANCE:
+                        continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
                     if bid is not None and ask is not None and abs(bid - ask) < THRESHOLDS[asset]:
