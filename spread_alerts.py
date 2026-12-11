@@ -19,6 +19,7 @@ XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
 WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.025")
+FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
@@ -113,12 +114,17 @@ def matching_alerts(tickers, now):
                     if bid is not None and ask is not None and abs(bid - ask) < limit:
                         key = (asset, near, far, side, strike)
                         moneyness = "ATM" if strike == atm else ("OTM" if distance > 0 else "ITM")
-                        alerts[key] = (
+                        alerts[key] = (abs(bid - ask),
                             f"{asset} {'Call' if side == 'C' else 'Put'} {strike:f} "
                             f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
                             f"Spot {spot:,.2f} · Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
     return alerts
+
+
+def pending_alerts(alerts, sent):
+    return sorted(key for key, (gap, _) in alerts.items()
+                  if key not in sent or 0 < sent[key] and gap <= sent[key] * FOLLOWUP_RATIO)
 
 
 def send_alerts(token, chat_id, messages):
@@ -135,7 +141,7 @@ def send_alerts(token, chat_id, messages):
 def main():
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
-    sent = set()
+    sent = {}
     last_batch = -float("inf")
     while True:
         try:
@@ -144,12 +150,12 @@ def main():
             now = datetime.now(IST)
             if now - datetime.fromisoformat(snapshot["fetched_at"]) <= timedelta(seconds=30):
                 alerts = matching_alerts(snapshot["result"], now)
-                sent.intersection_update(alerts)
-                pending = sorted(alerts.keys() - sent)[:25]
+                sent = {key: gap for key, gap in sent.items() if key in alerts}
+                pending = pending_alerts(alerts, sent)[:25]
                 if pending and time.monotonic() - last_batch >= 10:
                     last_batch = time.monotonic()
-                    send_alerts(token, chat_id, [alerts[key] for key in pending])
-                    sent.update(pending)
+                    send_alerts(token, chat_id, [alerts[key][1] for key in pending])
+                    sent.update((key, alerts[key][0]) for key in pending)
                     logging.warning("Sent %d spread alerts.", len(pending))
         except (OSError, ValueError, KeyError) as error:
             logging.warning("Spread alert check failed (%s).", type(error).__name__)
