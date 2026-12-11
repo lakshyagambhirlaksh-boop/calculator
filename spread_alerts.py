@@ -104,7 +104,7 @@ def matching_alerts(tickers, now):
                         alerts[key] = (
                             f"{asset} {'Call' if side == 'C' else 'Put'} {strike:f} "
                             f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
-                            f"Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
+                            f"Spot {spot:,.2f} · Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
     return alerts
 
