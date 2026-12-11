@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.request import Request, urlopen
 
@@ -15,7 +15,6 @@ THRESHOLDS = {"ETH": 2, "BTC": 100, "XAUT": 5}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
-WEEK = timedelta(days=7)
 
 
 def positive(value):
@@ -26,21 +25,11 @@ def positive(value):
     return number if number.is_finite() and number > 0 else None
 
 
-def expiry_pairs(asset, expiries, first_day):
+def daily_expiry_pairs(asset, expiries):
     first = min(expiries)
     pairs = [(first, first + DAY)]
-    if asset == "XAUT":
-        if first <= first_day + DAY:
-            near = first + DAY if first + DAY in expiries else first
-            days_to_friday = (4 - near.weekday()) % 7 or 7
-            pairs.append((near, near + timedelta(days=days_to_friday)))
-    else:
+    if asset != "XAUT":
         pairs.append((first + DAY, first + 2 * DAY))
-        cutoff = max(date(2026, 12, 18), first_day + 3 * DAY)
-        weekly = next((day for day in sorted(expiries)
-                       if day >= cutoff and day.weekday() == 4 and day + WEEK in expiries), None)
-        if weekly is not None:
-            pairs.append((weekly, weekly + WEEK))
     return [(near, far) for near, far in pairs if near in expiries and far in expiries]
 
 
@@ -76,7 +65,7 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
-        for near, far in expiry_pairs(asset, chain, first_days[asset]):
+        for near, far in daily_expiry_pairs(asset, chain):
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
             for side in ("C", "P"):
