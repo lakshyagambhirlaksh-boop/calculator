@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from comparison_feed import PATH, PORT
 
 
-THRESHOLDS = {"ETH": 2, "BTC": 140, "XAUT": Decimal("4.2")}
+THRESHOLDS = {"ETH": Decimal("2.4"), "BTC": 140, "XAUT": Decimal("4.2")}
 WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 10}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 ITM_SPOT_DISTANCE = Decimal("0.015")
