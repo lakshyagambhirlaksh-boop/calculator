@@ -852,7 +852,8 @@ def public_main():
     if "_public_strategy" not in st.session_state:
         saved = st.session_state.get(component_key, {}).get("saved")
         if saved is None:
-            public_strategy_storage(data={"load": True}, default={"saved": None}, key=component_key)
+            public_strategy_storage(data={"load": True}, default={"saved": None}, key=component_key,
+                                    on_saved_change=lambda: None)
             return
         try:
             st.session_state["_public_strategy"] = decode_strategy(json.loads(saved))
@@ -865,7 +866,7 @@ def public_main():
     main()
     settings.update({key: value for key, value in st.session_state.items() if strategy_key(key)})
     public_strategy_storage(data={"settings": json.dumps(settings, default=date.isoformat, allow_nan=False)},
-                            default={"saved": None}, key=component_key)
+                            default={"saved": None}, key=component_key, on_saved_change=lambda: None)
 
 
 if __name__ == "__main__":
