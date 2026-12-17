@@ -650,9 +650,9 @@ def show_calculator(markets, market, side):
         keep_valid_choice(near_key, expiries[:-1], expiries[0])
     chain_default = st.session_state[near_key] if len(expiries) >= 2 else expiries[0]
     chain_scope_key = f"_chain-default-{asset}"
-    if st.session_state.get(chain_scope_key) != chain_default:
+    if st.session_state.get(chain_scope_key, chain_default) != chain_default:
         st.session_state[expiry_key] = chain_default
-        st.session_state[chain_scope_key] = chain_default
+    st.session_state[chain_scope_key] = chain_default
     keep_valid_choice(expiry_key, expiries, chain_default)
     expiry = st.pills(f"All Delta expiries ({len(expiries)})", expiries, required=True,
                       format_func=lambda date: date.strftime("%d %b %y"), key=expiry_key, wrap=True)
