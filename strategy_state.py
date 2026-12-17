@@ -20,6 +20,10 @@ def load_strategy():
         raw = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
+    return decode_strategy(raw)
+
+
+def decode_strategy(raw):
     if not isinstance(raw, dict):
         raise ValueError("Invalid local strategy settings")
     settings = {}

@@ -3,7 +3,7 @@
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from http.client import HTTPException
 from ipaddress import IPv4Address
 from math import erf, isfinite, log, sqrt
@@ -18,7 +18,7 @@ from delta_positions import position_snapshot
 from delta_quotes import fetch_quotes
 from comparison_feed import PATH as COMPARISON_PATH, PORT as COMPARISON_PORT
 from positions_feed import HEADER as POSITIONS_HEADER, PATH as POSITIONS_PATH, URL as POSITIONS_URL
-from strategy_state import load_strategy, save_strategy, strategy_key
+from strategy_state import decode_strategy, load_strategy, save_strategy, strategy_key
 
 
 API = "https://api.india.delta.exchange"
@@ -827,9 +827,46 @@ def show_calendar_payoff(pairs, asset, near_expiry, far_expiry, spot, strike, *,
                f"Black–Scholes with {iv_source}, zero interest, and zero carry.")
 
 
+public_strategy_storage = st.components.v2.component(
+    "public_strategy_storage",
+    html="<span hidden></span>",
+    js="""export default function ({ data, setStateValue }) {
+        const key = "calendar-spread-calculator.strategy.v1";
+        if (data.load) {
+            let saved = "{}";
+            try { saved = localStorage.getItem(key) ?? saved; } catch {}
+            setStateValue("saved", saved);
+        } else {
+            try { localStorage.setItem(key, data.settings); } catch {}
+        }
+    }""",
+)
+
+
+def public_main():
+    component_key = "public-strategy-storage"
+    if "_public_strategy" not in st.session_state:
+        saved = st.session_state.get(component_key, {}).get("saved")
+        if saved is None:
+            public_strategy_storage(data={"load": True}, default={"saved": None}, key=component_key)
+            return
+        try:
+            st.session_state["_public_strategy"] = decode_strategy(json.loads(saved))
+        except (ValueError, TypeError):
+            st.session_state["_public_strategy"] = {}
+    settings = st.session_state["_public_strategy"]
+    for key, value in settings.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+    main()
+    settings.update({key: value for key, value in st.session_state.items() if strategy_key(key)})
+    public_strategy_storage(data={"settings": json.dumps(settings, default=date.isoformat, allow_nan=False)},
+                            default={"saved": None}, key=component_key)
+
+
 if __name__ == "__main__":
     if PUBLIC_MODE:
-        main()
+        public_main()
     else:
         restore_strategy()
         try:
