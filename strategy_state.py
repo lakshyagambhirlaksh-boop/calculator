@@ -12,7 +12,7 @@ STATE_PREFIXES = DATE_PREFIXES + ("spread-type-", "strike-", "spread-selections-
 
 
 def strategy_key(key):
-    return key == "underlying" or key.startswith(STATE_PREFIXES)
+    return key in {"underlying", "strategy-payoff-table"} or key.startswith(STATE_PREFIXES)
 
 
 def load_strategy():

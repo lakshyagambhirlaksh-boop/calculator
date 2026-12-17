@@ -300,7 +300,11 @@ def show_payoff_chart(pnl, asset, strikes, spot, scenario_spot, roots):
     st.altair_chart(alt.layer(*areas, zero, line, guides, cursor, dot, readout, hover_targets).properties(height=350),
                     width="stretch")
 
-    with st.expander("Payoff table"):
+    if PUBLIC_MODE:
+        payoff_table = st.expander("Payoff table", key="strategy-payoff-table", on_change="rerun")
+    else:
+        payoff_table = st.expander("Payoff table")
+    with payoff_table:
         levels = [("Scenario", scenario_spot), *(("Strike", strike) for strike in strikes)]
         if spot is not None:
             levels.insert(0, ("Current spot", spot))
