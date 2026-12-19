@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ def refresh():
             snapshot = json.dumps({
                 "success": True, "result": result, "fetched_at": datetime.now(timezone.utc).isoformat(),
             }, separators=(",", ":")).encode()
-        except (OSError, ValueError):
+        except (OSError, HTTPException, ValueError):
             logging.warning("Delta comparison quote refresh failed.", exc_info=True)
         time.sleep(max(0, 1 - (time.monotonic() - started)))
 
