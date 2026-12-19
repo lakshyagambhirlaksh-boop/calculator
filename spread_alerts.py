@@ -18,8 +18,7 @@ ITM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
-WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.025")
-XAUT_WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.02")
+WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.02")
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -95,8 +94,6 @@ def matching_alerts(tickers, now):
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
             if period == "Weekly":
                 itm_limit, otm_limit = WEEKLY_ITM_SPOT_DISTANCE, WEEKLY_OTM_SPOT_DISTANCE
-                if asset == "XAUT":
-                    itm_limit = XAUT_WEEKLY_ITM_SPOT_DISTANCE
             elif asset == "XAUT":
                 itm_limit, otm_limit = XAUT_ITM_SPOT_DISTANCE, XAUT_OTM_SPOT_DISTANCE
             else:
