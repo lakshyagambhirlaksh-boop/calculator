@@ -14,7 +14,7 @@ from comparison_feed import PATH, PORT
 THRESHOLDS = {"ETH": Decimal("2.4"), "BTC": 130, "XAUT": Decimal("3.5")}
 WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 8}
 OTM_SPOT_DISTANCE = Decimal("0.02")
-ITM_SPOT_DISTANCE = Decimal("0.015")
+ITM_SPOT_DISTANCE = Decimal("0.01")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
