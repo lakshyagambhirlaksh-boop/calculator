@@ -16,6 +16,7 @@ WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 8}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
+MAX_CROSS_STRIKES = 2
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -119,7 +120,13 @@ def matching_alerts(tickers, now):
                     entry_is_itm = entry_strike < spot if side == "C" else entry_strike > spot
                     if entry_is_itm:
                         continue
-                    for target_strike, target_quotes in later.items():
+                    target_strikes = sorted(
+                        (target_strike for target_strike in later
+                         if (target_strike > entry_strike if side == "C" else target_strike < entry_strike)),
+                        reverse=side == "P",
+                    )[:MAX_CROSS_STRIKES]
+                    for target_strike in target_strikes:
+                        target_quotes = later[target_strike]
                         target_is_otm = target_strike > spot if side == "C" else target_strike < spot
                         if not target_is_otm:
                             continue
