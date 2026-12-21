@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -175,6 +176,8 @@ def pending_alerts(alerts, sent):
 
 def send_alerts(token, chat_id, messages):
     for message in messages:
+        # Keep alerts compact: omit the spot-price segment from each message.
+        message = re.sub(r"Spot [^\n]*?((?:Bid|\d+(?:\.\d+)? bid))", r"\1", message)
         request = Request(
             f"https://api.telegram.org/bot{token}/sendMessage",
             data=json.dumps({"chat_id": chat_id, "text": message}).encode(),
