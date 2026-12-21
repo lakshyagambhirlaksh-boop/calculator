@@ -108,10 +108,6 @@ def matching_alerts(tickers, now):
             comparisons.append(("Weekly", *weekly))
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
-            otm_limit = WEEKLY_OTM_SPOT_DISTANCE if period == "Weekly" else (
-                XAUT_OTM_SPOT_DISTANCE if asset == "XAUT" else OTM_SPOT_DISTANCE
-            )
-            otm_distance = spot * otm_limit
             min_otm_distance = spot * MIN_OTM_SPOT_DISTANCE
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
@@ -122,7 +118,7 @@ def matching_alerts(tickers, now):
                 for strike in same_strikes:
                     distance = strike - spot if side == "C" else spot - strike
                     # Telegram alerts are OTM-only; do not alert on ATM or ITM.
-                    if not min_otm_distance <= distance <= otm_distance:
+                    if distance < min_otm_distance:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
