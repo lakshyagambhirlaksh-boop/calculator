@@ -14,11 +14,8 @@ from comparison_feed import PATH, PORT
 THRESHOLDS = {"ETH": Decimal("2.4"), "BTC": 130, "XAUT": Decimal("3.5")}
 WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 8}
 OTM_SPOT_DISTANCE = Decimal("0.02")
-ITM_SPOT_DISTANCE = Decimal("0.01")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
-XAUT_ITM_SPOT_DISTANCE = Decimal("0.01")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
-WEEKLY_ITM_SPOT_DISTANCE = Decimal("0.02")
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -92,13 +89,9 @@ def matching_alerts(tickers, now):
             comparisons.append(("Weekly", *weekly))
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
-            if period == "Weekly":
-                itm_limit, otm_limit = WEEKLY_ITM_SPOT_DISTANCE, WEEKLY_OTM_SPOT_DISTANCE
-            elif asset == "XAUT":
-                itm_limit, otm_limit = XAUT_ITM_SPOT_DISTANCE, XAUT_OTM_SPOT_DISTANCE
-            else:
-                itm_limit, otm_limit = ITM_SPOT_DISTANCE, OTM_SPOT_DISTANCE
-            itm_distance = spot * itm_limit
+            otm_limit = WEEKLY_OTM_SPOT_DISTANCE if period == "Weekly" else (
+                XAUT_OTM_SPOT_DISTANCE if asset == "XAUT" else OTM_SPOT_DISTANCE
+            )
             otm_distance = spot * otm_limit
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
@@ -107,7 +100,7 @@ def matching_alerts(tickers, now):
                 later = chain[far].get(side, {})
                 for strike in earlier.keys() & later.keys():
                     distance = strike - spot if side == "C" else spot - strike
-                    if strike != atm and not -itm_distance <= distance <= otm_distance:
+                    if strike != atm and not 0 < distance <= otm_distance:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
