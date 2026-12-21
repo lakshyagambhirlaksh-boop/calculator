@@ -30,6 +30,9 @@ CROSS_STRIKE_LIMIT = {
     "ETH": Decimal("20"),
     "XAUT": Decimal("20"),
 }
+# Cross-strike bid/ask difference alerts are disabled; only same-strike alerts
+# should be sent to Telegram.
+CROSS_STRIKE_ALERTS = False
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -129,6 +132,8 @@ def matching_alerts(tickers, now):
                             f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
                             f"Spot {spot:,.2f} · Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
+                if not CROSS_STRIKE_ALERTS:
+                    continue
                 for entry_strike, entry_quotes in earlier.items():
                     entry_bid = positive(entry_quotes.get("best_bid"))
                     if entry_bid is None:
