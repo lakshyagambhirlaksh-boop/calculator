@@ -172,14 +172,15 @@ def pending_alerts(alerts, sent):
 
 
 def send_alerts(token, chat_id, messages):
-    request = Request(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({"chat_id": chat_id, "text": "\n\n".join(messages)}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    with urlopen(request, timeout=8) as response:
-        if not json.load(response).get("ok"):
-            raise ValueError("Telegram rejected the alert")
+    for message in messages:
+        request = Request(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data=json.dumps({"chat_id": chat_id, "text": message}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=8) as response:
+            if not json.load(response).get("ok"):
+                raise ValueError("Telegram rejected the alert")
 
 
 def main():
