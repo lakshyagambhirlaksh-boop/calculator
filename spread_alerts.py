@@ -120,7 +120,7 @@ def matching_alerts(tickers, now):
                         key = (asset, near, far, side, strike)
                         moneyness = "ATM" if strike == atm else ("OTM" if distance > 0 else "ITM")
                         alerts[key] = (abs(bid - ask),
-                            f"{asset} {'Call' if side == 'C' else 'Put'} {strike:f} "
+                            f"{asset} Side: {'Call' if side == 'C' else 'Put'} {strike:f} "
                             f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
                             f"Spot {spot:,.2f} · Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
