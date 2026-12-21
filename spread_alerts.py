@@ -17,7 +17,9 @@ OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
 MAX_CROSS_STRIKES = 2
-CROSS_STRIKE_STEP = {"BTC": Decimal("400")}
+# BTC strikes are spaced by 200 points.  With MAX_CROSS_STRIKES=2,
+# cross-strike alerts therefore cover the next two strikes, up to 400 points.
+CROSS_STRIKE_STEP = {"BTC": Decimal("200")}
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
