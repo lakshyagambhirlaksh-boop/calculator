@@ -17,6 +17,7 @@ WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 8}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
+MIN_OTM_SPOT_DISTANCE = Decimal("0.005")
 # Cross-strike alert range: spacing between strikes and the furthest strike
 # considered.  This keeps the configured range independent of strike spacing.
 CROSS_STRIKE_STEP = {
@@ -107,6 +108,7 @@ def matching_alerts(tickers, now):
                 XAUT_OTM_SPOT_DISTANCE if asset == "XAUT" else OTM_SPOT_DISTANCE
             )
             otm_distance = spot * otm_limit
+            min_otm_distance = spot * MIN_OTM_SPOT_DISTANCE
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
             for side in ("C", "P"):
@@ -115,7 +117,7 @@ def matching_alerts(tickers, now):
                 for strike in earlier.keys() & later.keys():
                     distance = strike - spot if side == "C" else spot - strike
                     # Telegram alerts are OTM-only; do not alert on ATM or ITM.
-                    if not 0 < distance <= otm_distance:
+                    if not min_otm_distance <= distance <= otm_distance:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
@@ -132,7 +134,8 @@ def matching_alerts(tickers, now):
                     if entry_bid is None:
                         continue
                     entry_is_not_otm = entry_strike <= spot if side == "C" else entry_strike >= spot
-                    if entry_is_not_otm:
+                    entry_distance = entry_strike - spot if side == "C" else spot - entry_strike
+                    if entry_is_not_otm or entry_distance < min_otm_distance:
                         continue
                     step = CROSS_STRIKE_STEP.get(asset)
                     if step is not None:
@@ -153,7 +156,8 @@ def matching_alerts(tickers, now):
                             continue
                         target_quotes = later[target_strike]
                         target_is_otm = target_strike > spot if side == "C" else target_strike < spot
-                        if not target_is_otm:
+                        target_distance = target_strike - spot if side == "C" else spot - target_strike
+                        if not target_is_otm or target_distance < min_otm_distance:
                             continue
                         target_ask = positive(target_quotes.get("best_ask"))
                         if target_ask is None or target_ask > entry_bid:
