@@ -32,6 +32,7 @@ FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
+ALERT_COOLDOWN_SECONDS = 15 * 60
 
 
 def positive(value):
@@ -188,6 +189,7 @@ def main():
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat_id = int(os.environ["TELEGRAM_CHAT_ID"])
     sent = {}
+    last_sent = {}
     last_batch = -float("inf")
     while True:
         try:
@@ -197,11 +199,18 @@ def main():
             if now - datetime.fromisoformat(snapshot["fetched_at"]) <= timedelta(seconds=30):
                 alerts = matching_alerts(snapshot["result"], now)
                 sent = {key: gap for key, gap in sent.items() if key in alerts}
-                pending = pending_alerts(alerts, sent)[:25]
+                now_mono = time.monotonic()
+                last_sent = {key: stamp for key, stamp in last_sent.items() if key in alerts}
+                pending = [
+                    key for key in pending_alerts(alerts, sent)
+                    if now_mono - last_sent.get(key, -float("inf")) >= ALERT_COOLDOWN_SECONDS
+                ][:25]
                 if pending and time.monotonic() - last_batch >= 10:
                     last_batch = time.monotonic()
                     send_alerts(token, chat_id, [alerts[key][1] for key in pending])
                     sent.update((key, alerts[key][0]) for key in pending)
+                    sent_at = time.monotonic()
+                    last_sent.update((key, sent_at) for key in pending)
                     logging.warning("Sent %d spread alerts.", len(pending))
         except (OSError, ValueError, KeyError) as error:
             logging.warning("Spread alert check failed (%s).", type(error).__name__)
