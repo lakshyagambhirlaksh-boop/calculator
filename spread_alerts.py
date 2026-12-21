@@ -32,8 +32,8 @@ CROSS_STRIKE_LIMIT = {
 }
 # Cross-strike bid/ask difference alerts are disabled; only same-strike alerts
 # should be sent to Telegram.
-CROSS_STRIKE_ALERTS = False
-SAME_STRIKE_ALERTS = True
+CROSS_STRIKE_ALERTS = True
+SAME_STRIKE_ALERTS = False
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -118,9 +118,8 @@ def matching_alerts(tickers, now):
             for side in ("C", "P"):
                 earlier = chain[near].get(side, {})
                 later = chain[far].get(side, {})
-                if not SAME_STRIKE_ALERTS:
-                    continue
-                for strike in earlier.keys() & later.keys():
+                same_strikes = earlier.keys() & later.keys() if SAME_STRIKE_ALERTS else ()
+                for strike in same_strikes:
                     distance = strike - spot if side == "C" else spot - strike
                     # Telegram alerts are OTM-only; do not alert on ATM or ITM.
                     if not min_otm_distance <= distance <= otm_distance:
