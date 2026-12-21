@@ -24,9 +24,9 @@ CROSS_STRIKE_STEP = {
     "XAUT": Decimal("10"),
 }
 CROSS_STRIKE_LIMIT = {
-    "BTC": Decimal("400"),
-    "ETH": Decimal("40"),
-    "XAUT": Decimal("30"),
+    "BTC": Decimal("200"),
+    "ETH": Decimal("20"),
+    "XAUT": Decimal("20"),
 }
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
