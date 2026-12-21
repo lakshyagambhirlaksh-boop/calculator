@@ -17,6 +17,7 @@ OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
 MAX_CROSS_STRIKES = 2
+CROSS_STRIKE_STEP = {"BTC": Decimal("400")}
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -120,12 +121,22 @@ def matching_alerts(tickers, now):
                     entry_is_itm = entry_strike < spot if side == "C" else entry_strike > spot
                     if entry_is_itm:
                         continue
-                    target_strikes = sorted(
-                        (target_strike for target_strike in later
-                         if (target_strike > entry_strike if side == "C" else target_strike < entry_strike)),
-                        reverse=side == "P",
-                    )[:MAX_CROSS_STRIKES]
+                    step = CROSS_STRIKE_STEP.get(asset)
+                    if step is not None:
+                        target_strikes = [
+                            entry_strike + step * index if side == "C"
+                            else entry_strike - step * index
+                            for index in range(1, MAX_CROSS_STRIKES + 1)
+                        ]
+                    else:
+                        target_strikes = sorted(
+                            (target_strike for target_strike in later
+                             if (target_strike > entry_strike if side == "C" else target_strike < entry_strike)),
+                            reverse=side == "P",
+                        )[:MAX_CROSS_STRIKES]
                     for target_strike in target_strikes:
+                        if target_strike not in later:
+                            continue
                         target_quotes = later[target_strike]
                         target_is_otm = target_strike > spot if side == "C" else target_strike < spot
                         if not target_is_otm:
