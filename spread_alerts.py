@@ -112,7 +112,8 @@ def matching_alerts(tickers, now):
                 later = chain[far].get(side, {})
                 for strike in earlier.keys() & later.keys():
                     distance = strike - spot if side == "C" else spot - strike
-                    if strike != atm and not 0 < distance <= otm_distance:
+                    # Telegram alerts are OTM-only; do not alert on ATM or ITM.
+                    if not 0 < distance <= otm_distance:
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
@@ -128,8 +129,8 @@ def matching_alerts(tickers, now):
                     entry_bid = positive(entry_quotes.get("best_bid"))
                     if entry_bid is None:
                         continue
-                    entry_is_itm = entry_strike < spot if side == "C" else entry_strike > spot
-                    if entry_is_itm:
+                    entry_is_not_otm = entry_strike <= spot if side == "C" else entry_strike >= spot
+                    if entry_is_not_otm:
                         continue
                     step = CROSS_STRIKE_STEP.get(asset)
                     if step is not None:
