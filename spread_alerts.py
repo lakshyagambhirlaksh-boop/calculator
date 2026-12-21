@@ -32,8 +32,8 @@ CROSS_STRIKE_LIMIT = {
 }
 # Cross-strike bid/ask difference alerts are disabled; only same-strike alerts
 # should be sent to Telegram.
-CROSS_STRIKE_ALERTS = True
-SAME_STRIKE_ALERTS = False
+CROSS_STRIKE_ALERTS = False
+SAME_STRIKE_ALERTS = True
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -102,10 +102,10 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
-        # Alert only on the first active daily expiry pair (today/next active
-        # expiry), never on older or weekly comparison pairs.
-        daily_pairs = daily_expiry_pairs(asset, chain)
-        comparisons = [("Daily", *daily_pairs[0])] if daily_pairs else []
+        comparisons = [("Daily", near, far) for near, far in daily_expiry_pairs(asset, chain)]
+        weekly = weekly_expiry_pair(asset, chain, first_days[asset])
+        if weekly is not None:
+            comparisons.append(("Weekly", *weekly))
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
             otm_limit = WEEKLY_OTM_SPOT_DISTANCE if period == "Weekly" else (
@@ -127,7 +127,7 @@ def matching_alerts(tickers, now):
                         continue
                     bid = positive(earlier[strike].get("best_bid"))
                     ask = positive(later[strike].get("best_ask"))
-                    if bid is not None and ask is not None and abs(bid - ask) < limit:
+                    if bid is not None and ask is not None and ask <= bid:
                         key = (asset, near, far, side, strike)
                         moneyness = "ATM" if strike == atm else ("OTM" if distance > 0 else "ITM")
                         alerts[key] = (abs(bid - ask),
