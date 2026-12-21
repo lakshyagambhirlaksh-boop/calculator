@@ -32,7 +32,7 @@ CROSS_STRIKE_LIMIT = {
 }
 # Cross-strike bid/ask difference alerts are disabled; only same-strike alerts
 # should be sent to Telegram.
-CROSS_STRIKE_ALERTS = False
+CROSS_STRIKE_ALERTS = True
 SAME_STRIKE_ALERTS = False
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -102,10 +102,10 @@ def matching_alerts(tickers, now):
         if asset not in spots or not chain:
             continue
         spot = spots[asset]
-        comparisons = [("Daily", near, far) for near, far in daily_expiry_pairs(asset, chain)]
-        weekly = weekly_expiry_pair(asset, chain, first_days[asset])
-        if weekly is not None:
-            comparisons.append(("Weekly", *weekly))
+        # Alert only on the first active daily expiry pair (today/next active
+        # expiry), never on older or weekly comparison pairs.
+        daily_pairs = daily_expiry_pairs(asset, chain)
+        comparisons = [("Daily", *daily_pairs[0])] if daily_pairs else []
         for period, near, far in comparisons:
             limit = WEEKLY_THRESHOLDS[asset] if period == "Weekly" else THRESHOLDS[asset]
             otm_limit = WEEKLY_OTM_SPOT_DISTANCE if period == "Weekly" else (
