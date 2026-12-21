@@ -112,6 +112,28 @@ def matching_alerts(tickers, now):
                             f"{moneyness} · {period} · {near:%d %b} / {far:%d %b}\n"
                             f"Spot {spot:,.2f} · Bid {bid:f} − ask {ask:f} = {bid - ask:f}"
                         )
+                for entry_strike, entry_quotes in earlier.items():
+                    entry_bid = positive(entry_quotes.get("best_bid"))
+                    if entry_bid is None:
+                        continue
+                    entry_is_itm = entry_strike < spot if side == "C" else entry_strike > spot
+                    if entry_is_itm:
+                        continue
+                    for target_strike, target_quotes in later.items():
+                        target_is_otm = target_strike > spot if side == "C" else target_strike < spot
+                        if not target_is_otm:
+                            continue
+                        target_ask = positive(target_quotes.get("best_ask"))
+                        if target_ask is None or target_ask > entry_bid:
+                            continue
+                        key = ("cross", asset, near, far, side, entry_strike, target_strike)
+                        alerts[key] = (
+                            entry_bid - target_ask,
+                            f"{asset} {'Call' if side == 'C' else 'Put'} cross-strike OTM · {period} · "
+                            f"{near:%d %b} / {far:%d %b}\n"
+                            f"Spot {spot:,.2f} · {entry_strike:f} bid {entry_bid:f} → "
+                            f"{target_strike:f} ask {target_ask:f}"
+                        )
     return alerts
 
 
