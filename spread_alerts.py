@@ -16,10 +16,18 @@ WEEKLY_THRESHOLDS = {"ETH": 15, "BTC": 350, "XAUT": 8}
 OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
-MAX_CROSS_STRIKES = 2
-# BTC strikes are spaced by 200 points.  With MAX_CROSS_STRIKES=2,
-# cross-strike alerts therefore cover the next two strikes, up to 400 points.
-CROSS_STRIKE_STEP = {"BTC": Decimal("200")}
+# Cross-strike alert range: spacing between strikes and the furthest strike
+# considered.  This keeps the configured range independent of strike spacing.
+CROSS_STRIKE_STEP = {
+    "BTC": Decimal("200"),
+    "ETH": Decimal("20"),
+    "XAUT": Decimal("10"),
+}
+CROSS_STRIKE_LIMIT = {
+    "BTC": Decimal("400"),
+    "ETH": Decimal("40"),
+    "XAUT": Decimal("30"),
+}
 FOLLOWUP_RATIO = Decimal("0.95")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY = timedelta(days=1)
@@ -125,10 +133,11 @@ def matching_alerts(tickers, now):
                         continue
                     step = CROSS_STRIKE_STEP.get(asset)
                     if step is not None:
+                        max_strikes = int(CROSS_STRIKE_LIMIT[asset] / step)
                         target_strikes = [
                             entry_strike + step * index if side == "C"
                             else entry_strike - step * index
-                            for index in range(1, MAX_CROSS_STRIKES + 1)
+                            for index in range(1, max_strikes + 1)
                         ]
                     else:
                         target_strikes = sorted(
