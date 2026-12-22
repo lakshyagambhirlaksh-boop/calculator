@@ -111,6 +111,7 @@ def matching_alerts(tickers, now):
             min_otm_distance = spot * MIN_OTM_SPOT_DISTANCE
             listed = {strike for strikes in chain[near].values() for strike in strikes}
             atm = min(listed, key=lambda strike: (abs(strike - spot), strike))
+            min_atm_distance = atm * MIN_OTM_SPOT_DISTANCE
             for side in ("C", "P"):
                 earlier = chain[near].get(side, {})
                 later = chain[far].get(side, {})
@@ -137,8 +138,8 @@ def matching_alerts(tickers, now):
                     if entry_bid is None:
                         continue
                     entry_is_not_otm = entry_strike <= spot if side == "C" else entry_strike >= spot
-                    entry_distance = entry_strike - spot if side == "C" else spot - entry_strike
-                    if entry_is_not_otm or entry_distance < min_otm_distance:
+                    entry_distance = abs(entry_strike - atm)
+                    if entry_is_not_otm or entry_distance < min_atm_distance:
                         continue
                     step = CROSS_STRIKE_STEP.get(asset)
                     if step is not None:
@@ -159,8 +160,8 @@ def matching_alerts(tickers, now):
                             continue
                         target_quotes = later[target_strike]
                         target_is_otm = target_strike > spot if side == "C" else target_strike < spot
-                        target_distance = target_strike - spot if side == "C" else spot - target_strike
-                        if not target_is_otm or target_distance < min_otm_distance:
+                        target_distance = abs(target_strike - atm)
+                        if not target_is_otm or target_distance < min_atm_distance:
                             continue
                         target_ask = positive(target_quotes.get("best_ask"))
                         if target_ask is None or target_ask > entry_bid:
