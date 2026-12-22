@@ -18,6 +18,7 @@ OTM_SPOT_DISTANCE = Decimal("0.02")
 XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
 MIN_OTM_SPOT_DISTANCE = Decimal("0.005")
+CROSS_ALERT_TOLERANCE = Decimal("1")
 # Cross-strike alert range: spacing between strikes and the furthest strike
 # considered.  This keeps the configured range independent of strike spacing.
 CROSS_STRIKE_STEP = {
@@ -164,7 +165,7 @@ def matching_alerts(tickers, now):
                         if not target_is_otm or target_distance < min_atm_distance:
                             continue
                         target_ask = positive(target_quotes.get("best_ask"))
-                        if target_ask is None or target_ask > entry_bid:
+                        if target_ask is None or target_ask > entry_bid + CROSS_ALERT_TOLERANCE:
                             continue
                         key = ("cross", asset, near, far, side, entry_strike, target_strike)
                         alerts[key] = (
