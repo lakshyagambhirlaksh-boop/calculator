@@ -19,7 +19,7 @@ XAUT_OTM_SPOT_DISTANCE = Decimal("0.015")
 WEEKLY_OTM_SPOT_DISTANCE = Decimal("0.03")
 MIN_OTM_SPOT_DISTANCE = Decimal("0.005")
 CROSS_ALERT_TOLERANCE = Decimal("1")
-MIN_CROSS_BID = Decimal("1")
+MIN_CROSS_BID = Decimal("2")
 # Cross-strike alert range: spacing between strikes and the furthest strike
 # considered.  This keeps the configured range independent of strike spacing.
 CROSS_STRIKE_STEP = {
