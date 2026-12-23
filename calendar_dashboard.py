@@ -594,6 +594,10 @@ daily_comparison = st.components.v2.component(
                                       border-bottom: 1px solid var(--st-border-color, #d5d9df); }
     .quote-table th:first-child, .quote-table td:first-child { width: 1%; white-space: nowrap; }
     .quote-table th:last-child, .quote-table td:last-child { white-space: normal; }
+    .spread-result { display: inline-block; padding: .1rem .3rem; border-radius: .2rem;
+                     font-weight: 600; white-space: nowrap; background: #e5e7eb; color: #374151; }
+    .spread-result[data-sign="positive"] { background: #d1fae5; color: #065f46; }
+    .spread-result[data-sign="negative"] { background: #fee2e2; color: #991b1b; }
     .quote-table th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
     .quote-table .daily-atm { background: rgba(13, 148, 136, .22); font-weight: bold; }
     @media (max-width: 760px) {

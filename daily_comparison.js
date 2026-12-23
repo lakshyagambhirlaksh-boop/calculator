@@ -91,9 +91,19 @@ function renderTable(view, near, far, atm, expiry, asset, code, weekly) {
             const ask = positive(far.get(targetStrike)?.best_ask);
             if (bid === null || ask === null) continue;
             const row = previous.get(strike) ?? element("tr");
-            if (!row.cells.length) row.append(element("td", `${number.format(strike)}/${number.format(targetStrike)}`), element("td"));
-            const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
-            updateText(row.cells[1], value);
+            if (!row.cells.length) {
+                const quoteCell = element("td");
+                const calculation = element("span");
+                const result = element("span");
+                result.className = "spread-result";
+                quoteCell.append(calculation, result);
+                row.append(element("td", `${number.format(strike)}/${number.format(targetStrike)}`), quoteCell);
+            }
+            const difference = bid - ask;
+            const [calculation, result] = row.cells[1].children;
+            updateText(calculation, `${number.format(bid)} − ${number.format(ask)} = `);
+            updateText(result, number.format(difference));
+            result.dataset.sign = difference > 0 ? "positive" : difference < 0 ? "negative" : "zero";
             next.set(strike, row);
             if (strike === atm) {
                 atmRow = row;
