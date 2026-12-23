@@ -1,5 +1,6 @@
 const assets = ["ETH", "BTC", "XAUT"];
 const strikeOffsets = { ETH: 20, BTC: 200, XAUT: 20 };
+const weeklyStrikeOffsets = { ETH: 50, BTC: 500, XAUT: 20 };
 const sides = [["C", "Calls"], ["P", "Puts"]];
 const dayMs = 86400000;
 const firstWeeklyExpiry = Date.UTC(2026, 11, 18);
@@ -76,7 +77,7 @@ function makeTable(container, side) {
     return { viewport, body: table.createTBody(), notice, rows: new Map() };
 }
 
-function renderTable(view, near, far, atm, expiry, asset, code) {
+function renderTable(view, near, far, atm, expiry, asset, code, weekly) {
     const previous = view.rows;
     const next = new Map();
     let atmRow;
@@ -84,7 +85,8 @@ function renderTable(view, near, far, atm, expiry, asset, code) {
         const strikes = [...near.keys()].sort((a, b) => a - b);
         for (const strike of strikes) {
             if (atm === null || (code === "C" ? strike < atm : strike > atm)) continue;
-            const targetStrike = strike + (code === "C" ? 1 : -1) * strikeOffsets[asset];
+            const offset = (weekly ? weeklyStrikeOffsets : strikeOffsets)[asset];
+            const targetStrike = strike + (code === "C" ? 1 : -1) * offset;
             const bid = positive(near.get(strike).best_bid);
             const ask = positive(far.get(targetStrike)?.best_ask);
             if (bid === null || ask === null) continue;
@@ -129,7 +131,7 @@ export default function ({ parentElement, data }) {
     const status = element("p");
     const grid = element("div");
     grid.className = "asset-grid";
-    root.append(futures, element("p", "ATM and all OTM strikes. Earlier bid minus later ask at a different strike (ETH 20, BTC 200, XAUT 20 points). A negative result is a debit."), status, grid);
+    root.append(futures, element("p", "ATM and all OTM strikes. Earlier bid minus later ask. Daily offsets: ETH 20, BTC 200, XAUT 20. Weekly: ETH 50, BTC 500, XAUT 20. A negative result is a debit."), status, grid);
     const views = assets.map(asset => {
         const section = element("section");
         section.append(element("h4", asset));
@@ -214,7 +216,7 @@ export default function ({ parentElement, data }) {
                 );
                 tables.forEach((table, sideIndex) => {
                     const code = sides[sideIndex][0];
-                    renderTable(table, nearChain?.[code], chain.get(far)?.[code], atm, near, asset, code);
+                    renderTable(table, nearChain?.[code], chain.get(far)?.[code], atm, near, asset, code, weekly);
                 });
             });
         });
