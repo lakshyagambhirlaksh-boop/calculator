@@ -69,7 +69,7 @@ function makeTable(container, side) {
     viewport.setAttribute("aria-label", side);
     const table = element("table");
     const head = table.createTHead().insertRow();
-    head.append(element("th", "Earlier / later strike"), element("th", "Bid minus ask"));
+    head.append(element("th", "Strikes"), element("th", "Bid − ask"));
     viewport.append(table);
     const notice = element("p");
     container.append(viewport, notice);
@@ -89,7 +89,7 @@ function renderTable(view, near, far, atm, expiry, asset, code) {
             const ask = positive(far.get(targetStrike)?.best_ask);
             if (bid === null || ask === null) continue;
             const row = previous.get(strike) ?? element("tr");
-            if (!row.cells.length) row.append(element("td", `${number.format(strike)} / ${number.format(targetStrike)}`), element("td"));
+            if (!row.cells.length) row.append(element("td", `${number.format(strike)}/${number.format(targetStrike)}`), element("td"));
             const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
             updateText(row.cells[1], value);
             next.set(strike, row);

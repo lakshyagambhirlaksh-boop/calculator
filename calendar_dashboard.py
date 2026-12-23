@@ -588,10 +588,12 @@ daily_comparison = st.components.v2.component(
     .daily-quotes h5 { margin: .75rem 0 .35rem; }
     .quote-table { max-height: 360px; overflow: auto; margin-top: .25rem; border-radius: .4rem;
                    border: 1px solid var(--st-border-color, #d5d9df); }
-    .quote-table table { width: 100%; border-collapse: collapse; font-size: .875rem; white-space: nowrap;
+    .quote-table table { width: 100%; border-collapse: collapse; font-size: .8125rem;
                          font-variant-numeric: tabular-nums; }
-    .quote-table th, .quote-table td { padding: .35rem .45rem; text-align: right;
+    .quote-table th, .quote-table td { padding: .35rem .25rem; text-align: right;
                                       border-bottom: 1px solid var(--st-border-color, #d5d9df); }
+    .quote-table th:first-child, .quote-table td:first-child { width: 1%; white-space: nowrap; }
+    .quote-table th:last-child, .quote-table td:last-child { white-space: normal; }
     .quote-table th { position: sticky; top: 0; background: var(--st-secondary-background-color, #eef1f5); }
     .quote-table .daily-atm { background: rgba(13, 148, 136, .22); font-weight: bold; }
     @media (max-width: 760px) {
