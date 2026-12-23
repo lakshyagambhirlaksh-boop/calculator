@@ -426,6 +426,7 @@ def show_positions(markets):
             show_live_positions_payoff()
 
 
+@st.fragment(run_every=1)
 def show_live_positions_payoff():
     positions, _, detail = current_position_snapshot()
     if not positions:
@@ -714,6 +715,7 @@ def show_calculator(markets, market, side):
     show_live_strategy(asset, near_expiry, far_expiry, strike, sized_contracts)
 
 
+@st.fragment(run_every=1)
 def show_live_strategy(asset, near_expiry, far_expiry, strike, contracts):
     try:
         markets, _ = option_chains(asset)
