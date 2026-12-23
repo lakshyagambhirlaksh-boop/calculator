@@ -1,4 +1,5 @@
 const assets = ["ETH", "BTC", "XAUT"];
+const strikeOffsets = { ETH: 20, BTC: 200, XAUT: 20 };
 const sides = [["C", "Calls"], ["P", "Puts"]];
 const dayMs = 86400000;
 const firstWeeklyExpiry = Date.UTC(2026, 11, 18);
@@ -68,25 +69,26 @@ function makeTable(container, side) {
     viewport.setAttribute("aria-label", side);
     const table = element("table");
     const head = table.createTHead().insertRow();
-    head.append(element("th", "Strike"), element("th", "Bid minus ask"));
+    head.append(element("th", "Earlier / later strike"), element("th", "Bid minus ask"));
     viewport.append(table);
     const notice = element("p");
     container.append(viewport, notice);
     return { viewport, body: table.createTBody(), notice, rows: new Map() };
 }
 
-function renderTable(view, near, far, spot, expiry) {
+function renderTable(view, near, far, spot, expiry, asset, code) {
     const previous = view.rows;
     const next = new Map();
     let atmRow;
     let atmDistance = Infinity;
     if (near && far) {
         for (const strike of [...near.keys()].sort((a, b) => a - b)) {
+            const targetStrike = strike + (code === "C" ? 1 : -1) * strikeOffsets[asset];
             const bid = positive(near.get(strike).best_bid);
-            const ask = positive(far.get(strike)?.best_ask);
+            const ask = positive(far.get(targetStrike)?.best_ask);
             if (bid === null || ask === null) continue;
             const row = previous.get(strike) ?? element("tr");
-            if (!row.cells.length) row.append(element("td", number.format(strike)), element("td"));
+            if (!row.cells.length) row.append(element("td", `${number.format(strike)} / ${number.format(targetStrike)}`), element("td"));
             const value = `${number.format(bid)} − ${number.format(ask)} = ${number.format(bid - ask)}`;
             updateText(row.cells[1], value);
             next.set(strike, row);
@@ -105,7 +107,7 @@ function renderTable(view, near, far, spot, expiry) {
     view.rows = next;
     view.viewport.hidden = next.size === 0;
     view.notice.hidden = next.size > 0;
-    updateText(view.notice, !near || !far ? "Expiry unavailable." : "No matching strikes with both quotes.");
+    updateText(view.notice, !near || !far ? "Expiry unavailable." : "No strike pairs at the required distance with both quotes.");
     if (view.atmRow !== atmRow) {
         view.atmRow?.classList.remove("daily-atm");
         atmRow?.classList.add("daily-atm");
@@ -127,7 +129,7 @@ export default function ({ parentElement, data }) {
     const status = element("p");
     const grid = element("div");
     grid.className = "asset-grid";
-    root.append(futures, element("p", "Earlier bid minus later ask per underlying unit. A negative result is a debit."), status, grid);
+    root.append(futures, element("p", "Earlier bid minus later ask at a different strike (ETH 20, BTC 200, XAUT 20 points). A negative result is a debit."), status, grid);
     const views = assets.map(asset => {
         const section = element("section");
         section.append(element("h4", asset));
@@ -206,7 +208,7 @@ export default function ({ parentElement, data }) {
                 updateText(heading, weekly ? `Weekly · ${dates}` : dates);
                 tables.forEach((table, sideIndex) => {
                     const code = sides[sideIndex][0];
-                    renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code], spots[asset], near);
+                    renderTable(table, chain.get(near)?.[code], chain.get(far)?.[code], spots[asset], near, asset, code);
                 });
             });
         });
